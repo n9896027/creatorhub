@@ -41,3 +41,30 @@ def test_missing_shared_database_falls_back_to_wangpo_home(monkeypatch, tmp_path
     monkeypatch.setattr(platform_support.sys, "platform", "darwin")
 
     assert platform_support.default_home() == tmp_path / "Library" / "Application Support" / "WangpoHub" / "user-data"
+
+
+def test_bind_local_port_reuses_addr_and_falls_back_when_occupied(monkeypatch):
+    import socket
+    from desktop import launcher
+
+    monkeypatch.setattr(launcher.time, "sleep", lambda _seconds: None)
+    sock = launcher.bind_local_port(0)
+    try:
+        if launcher.os.name != "nt":
+            assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR) != 0
+    finally:
+        sock.close()
+
+    holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    holder.bind(("127.0.0.1", 0))
+    holder.listen(1)
+    occupied_port = holder.getsockname()[1]
+    fallback = None
+    try:
+        fallback = launcher.bind_local_port(occupied_port)
+        assigned_port = fallback.getsockname()[1]
+        assert assigned_port != 0 and assigned_port != occupied_port
+    finally:
+        if fallback is not None:
+            fallback.close()
+        holder.close()

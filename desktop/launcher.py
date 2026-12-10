@@ -94,13 +94,24 @@ class InstanceLock:
 
 
 def bind_local_port(preferred: int = 8000) -> socket.socket:
+    for attempt in range(4):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if os.name == "nt":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", preferred))
+            sock.listen(128)
+            return sock
+        except OSError:
+            sock.close()
+            if attempt < 3:
+                time.sleep(0.25)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if os.name == "nt":
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-    try:
-        sock.bind(("127.0.0.1", preferred))
-    except OSError:
-        sock.bind(("127.0.0.1", 0))
+    sock.bind(("127.0.0.1", 0))
     sock.listen(128)
     return sock
 

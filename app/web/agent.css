@@ -117,7 +117,7 @@
   right:max(24px,env(safe-area-inset-right));
   bottom:calc(86px + env(safe-area-inset-bottom));
   width:min(520px,calc(100% - 32px));
-  height:min(790px,calc(100dvh - var(--header-h,64px) - 84px));
+  height:min(850px,calc(100dvh - var(--header-h,64px) - 76px));
   display:flex;
   flex-direction:column;
   min-width:0;
@@ -136,7 +136,7 @@
   isolation:isolate;
 }
 .agent-window.is-configuring { width:min(548px,calc(100% - 48px)); height:min(780px,calc(100dvh - var(--header-h,64px) - 96px)); }
-.agent-window.is-expanded { width:min(760px,calc(100% - 48px)); height:min(860px,calc(100dvh - var(--header-h,64px) - 72px)); }
+.agent-window.is-expanded { width:min(760px,calc(100% - 48px)); height:min(890px,calc(100dvh - var(--header-h,64px) - 68px)); }
 .agent-window[data-state="open"] { animation:agent-window-in 380ms cubic-bezier(.32,.72,0,1) both; }
 .agent-window[data-state="closing"] { animation:agent-window-out 180ms cubic-bezier(.4,0,1,1) forwards; pointer-events:none; }
 .agent-scroll > [role="tabpanel"]:not([hidden]) { animation:agent-tab-in 240ms cubic-bezier(.32,.72,0,1); }
