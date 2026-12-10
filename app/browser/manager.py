@@ -15,6 +15,9 @@ import logging
 import os
 import re
 import shutil
+import subprocess
+import sys
+import tempfile
 import time
 import uuid
 from contextlib import asynccontextmanager, suppress
@@ -24,6 +27,81 @@ from typing import Any, Dict, List, Optional
 from patchright.async_api import BrowserContext, async_playwright
 
 _log = logging.getLogger("creatorhub.browser.manager")
+
+
+def _is_writable_dir(path_str: str) -> bool:
+    candidate = str(path_str or "").strip()
+    if not candidate:
+        return False
+    try:
+        p = Path(candidate)
+        if not p.is_dir():
+            return False
+        if not os.access(str(p), os.W_OK | os.X_OK):
+            return False
+        fd, probe = tempfile.mkstemp(prefix=".ch-tmp-probe-", dir=str(p))
+        try:
+            os.close(fd)
+        finally:
+            with suppress(OSError):
+                os.unlink(probe)
+        return True
+    except OSError:
+        return False
+
+
+def _resolve_fallback_tmpdir() -> str:
+    candidates: list[str] = []
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["getconf", "DARWIN_USER_TEMP_DIR"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            darwin_tmp = str(proc.stdout or "").strip()
+            if darwin_tmp:
+                candidates.append(darwin_tmp)
+        except Exception:
+            pass
+    candidates.extend(["/tmp", str(Path.home() / ".cache" / "wangpohub-tmp")])
+    for cand in candidates:
+        try:
+            if cand.endswith("wangpohub-tmp"):
+                Path(cand).mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
+        if _is_writable_dir(cand):
+            return cand
+    return "/tmp"
+
+
+def ensure_writable_tmpdir() -> str:
+    """校验并自愈 TMPDIR 与 tempfile.tempdir，防止继承已销毁 Agent 会话临时目录导致 mkdtemp ENOENT。"""
+    current_env = str(os.environ.get("TMPDIR") or "").strip()
+    current_tf = str(tempfile.tempdir or "").strip()
+    if _is_writable_dir(current_env):
+        if current_tf and not _is_writable_dir(current_tf):
+            tempfile.tempdir = current_env
+        return current_env
+    safe_dir = _resolve_fallback_tmpdir()
+    os.environ["TMPDIR"] = safe_dir
+    for key in ("TEMP", "TMP"):
+        val = str(os.environ.get(key) or "").strip()
+        if val and not _is_writable_dir(val):
+            os.environ[key] = safe_dir
+    tempfile.tempdir = safe_dir
+    if current_env:
+        _log.warning(
+            "检测到无效或不可写 TMPDIR=%r，已自动自愈重置为 %s",
+            current_env,
+            safe_dir,
+        )
+    else:
+        _log.debug("TMPDIR 未设置，已初始化为 %s", safe_dir)
+    return safe_dir
 
 from ..windowing import (CHROMIUM_WINDOW_CLASSES, bring_window_to_front,
                          capture_window_snapshot, send_window_to_back)
@@ -780,6 +858,7 @@ class BrowserManager:
             raise
 
     async def start(self):
+        ensure_writable_tmpdir()
         self._pw = await async_playwright().start()
         self._chrome_major = await self._detect_chrome_major()
         self._cdp_backend = XhsCdpBackend(
@@ -799,6 +878,7 @@ class BrowserManager:
         Sec-CH-UA 请求头 / navigator.userAgentData 由真实内核发出,会和 UA 字符串对不上,
         成为自动化特征。这里读一次真实 UA,后续把账号 UA 的版本号归一到它。"""
         for channel in ("chrome", None):
+            ensure_writable_tmpdir()
             launch_kwargs: Dict[str, Any] = {
                 "headless": True,
                 "timeout": 8000,
@@ -1439,6 +1519,7 @@ class BrowserManager:
     async def _launch_persistent(self, identity: Identity, headless: bool = True,
                                  *, start_minimized: bool = False
                                  ) -> BrowserContext:
+        ensure_writable_tmpdir()
         requested_headless = bool(headless)
         effective_backend = self.effective_browser_backend(identity)
         if (effective_backend != FINGERPRINT_CHROMIUM_BACKEND
@@ -1599,6 +1680,7 @@ class BrowserManager:
         ctx = None
         launch_exc: Exception | None = None
         try:
+            ensure_writable_tmpdir()
             ctx = await self._pw.chromium.launch_persistent_context(**kwargs)
         except Exception as exc:
             launch_exc = exc
@@ -2022,6 +2104,7 @@ class BrowserManager:
 
     async def context_for(self, identity: Identity) -> BrowserContext:
         """取(或惰性创建)账号专属常驻 context。"""
+        ensure_writable_tmpdir()
         key = identity.key
         async with self._cv_lock:
             effective_backend = self.effective_browser_backend(identity)
@@ -2815,6 +2898,7 @@ class BrowserManager:
         context makes reads, account management and manual windows share the
         already-authenticated session instead of failing with a Profile conflict.
         """
+        ensure_writable_tmpdir()
         effective_backend = self.effective_browser_backend(identity)
         reuse_resident = (
             identity.platform in {"xhs", "rednote"}

@@ -23,6 +23,7 @@ from app.api.publishing import (
     _publish_title_cap,
     _resolve_task_cover_path,
     _validate_non_xhs_publish_files,
+    ensure_twitter_web_publish_allowed,
 )
 from app.browser.backends import ACCOUNT_BROWSER_BACKENDS, LOCAL_BACKEND
 from app.browser.manager import normalize_proxy
@@ -51,7 +52,7 @@ from app.models import (
     ShareDownloadRecord,
 )
 from app.platforms.channels.options import validate_channels_options
-from app.platforms.douyin.open_cli import read_account_cli_meta
+from app.platforms.douyin.open_cli import read_account_cli_meta, resolve_douyin_cli_data_dir
 from app.platforms.rednote import has_web_session as rednote_has_web_session, weighted_truncate
 from app.platforms.xhs import has_creator_cookies
 from app.progress_hub import progress_hub
@@ -764,7 +765,11 @@ async def list_matrix_accounts(platform: str = ""):
             t_roll = rollups.get(aid, {"total": 0, "pending": 0, "running": 0, "blocked": 0, "failed": 0})
             cli_meta = (
                 read_account_cli_meta(
-                    Path(app_runtime.cfg.db_path).expanduser().resolve().parent, aid
+                    resolve_douyin_cli_data_dir(
+                        app_runtime.cfg.db_path,
+                        getattr(app_runtime.cfg, "profiles_dir", ""),
+                    ),
+                    aid,
                 )
                 if acc.platform == "douyin"
                 else {}
@@ -2681,6 +2686,7 @@ async def create_matrix_batch_publish(body: MatrixBatchPublishIn):
                 candidate_paths = candidate_paths[:20]
 
             try:
+                ensure_twitter_web_publish_allowed(acc.platform)
                 eff_cover = _resolve_task_cover_path(acc.platform, raw_cover, bili_opts, yt_opts)
                 if eff_cover:
                     if acc.platform == "youtube":

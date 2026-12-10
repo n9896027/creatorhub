@@ -536,6 +536,12 @@ async def fetch_account_works(mgr: BrowserManager, identity, platform: str, uid:
         else:
             items, _author, err = await fetch_videos(mgr, identity, uid, known,
                                                      max_scrolls=max_scrolls)
+            if not items:
+                creator_items, creator_err = await fetch_douyin_creator_works_browser(mgr, identity)
+                if creator_items:
+                    return creator_items, ""
+                if creator_err and not err:
+                    err = creator_err
             norm = _norm_douyin_work
     except Exception as e:
         return [], f"抓取作品异常: {e!r}"
@@ -566,3 +572,100 @@ async def fetch_douyin_account_works_api(cookie: str, user_agent: str, uid: str,
         return [], f"api:{type(exc).__name__}"
     out = [w for w in (_norm_douyin_work(it) for it in raw) if w]
     return out, ("" if out else (client.last_error or "empty"))
+
+
+async def fetch_douyin_creator_works_browser(
+    mgr: BrowserManager,
+    identity,
+    *,
+    timeout_ms: int = 30000,
+) -> Tuple[List[dict], str]:
+    """兜底读取抖音创作者后台「内容管理」作品列表及真实播放/点赞/评论/分享/收藏指标。"""
+    if mgr is None or identity is None:
+        return [], "no_browser"
+    captured: list[dict] = []
+    seen_ids: set[str] = set()
+    ctx = await mgr.context_for(identity)
+    page = await ctx.new_page()
+
+    async def _on_resp(resp):
+        url = str(getattr(resp, "url", "") or "")
+        if not any(
+            seg in url
+            for seg in (
+                "/janus/douyin/creator/pc/work_list",
+                "/creator/pc/work_list",
+                "/web/api/media/aweme/list",
+                "/aweme/v1/creator/item/list",
+            )
+        ):
+            return
+        try:
+            data = await resp.json()
+        except Exception:
+            return
+        if not isinstance(data, dict):
+            return
+        raw_items = (
+            data.get("aweme_list")
+            or data.get("item_info_list")
+            or (data.get("data") or {}).get("aweme_list")
+            or (data.get("data") or {}).get("item_info_list")
+            or []
+        )
+        if not isinstance(raw_items, list):
+            return
+        for raw in raw_items:
+            if not isinstance(raw, dict):
+                continue
+            aid = str(raw.get("aweme_id") or raw.get("item_id") or "").strip()
+            if not aid or aid in seen_ids:
+                continue
+            seen_ids.add(aid)
+            stats = raw.get("statistics") or raw.get("metrics") or {}
+            if not isinstance(stats, dict):
+                stats = {}
+            norm = _norm_douyin_work(raw)
+            if norm:
+                # 创作者后台字段名可能位于 metrics 或顶层
+                if not norm.get("play_count"):
+                    norm["play_count"] = _num(
+                        stats.get("play_count") or raw.get("play_count") or raw.get("vv")
+                    )
+                if not norm.get("like_count"):
+                    norm["like_count"] = _num(
+                        stats.get("digg_count") or stats.get("like_count") or raw.get("like_count")
+                    )
+                if not norm.get("comment_count"):
+                    norm["comment_count"] = _num(
+                        stats.get("comment_count") or raw.get("comment_count")
+                    )
+                if not norm.get("share_count"):
+                    norm["share_count"] = _num(
+                        stats.get("share_count") or raw.get("share_count")
+                    )
+                if not norm.get("collect_count"):
+                    norm["collect_count"] = _num(
+                        stats.get("collect_count") or stats.get("favorite_count") or raw.get("collect_count")
+                    )
+                captured.append(norm)
+
+    page.on("response", _on_resp)
+    try:
+        await page.goto(
+            "https://creator.douyin.com/creator-micro/content/manage",
+            wait_until="domcontentloaded",
+            timeout=timeout_ms,
+        )
+        await page.wait_for_timeout(5500)
+        cur_url = str(page.url or "").lower()
+        if "login" in cur_url:
+            return [], "logged_out:抖音创作者后台未登录"
+    except Exception as exc:
+        return [], f"douyin_creator_browser:{exc!r}"
+    finally:
+        try:
+            await page.close()
+        except Exception:
+            pass
+    return captured, ("" if captured else "empty")

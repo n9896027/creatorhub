@@ -1593,21 +1593,56 @@ class HealthProbeMixin:
                             aid, OperationKind.READ_HEAVY).allowed:
                         continue
                     if platform == "douyin" and self.cfg.engine.douyin_read_mode in {"api", "hybrid"}:
-                        with get_session() as s:
-                            acc_row = s.get(DouyinAccount, aid)
-                            state = (acc_row.storage_state or acc_row.creator_storage_state or "") if acc_row else ""
-                            ua = self._direct_request_ua(identity if identity is not None else acc_row)
-                            proxy = (acc_row.proxy or "") if acc_row else ""
-                        items, err = await fetch_douyin_account_works_api(
-                            dy_cookie_from_state(state), ua, uid,
-                            timeout=self.cfg.engine.request_timeout_seconds,
-                            proxy=proxy,
-                            environment=douyin_client_environment(identity))
-                        if not items and self.cfg.engine.douyin_read_mode == "hybrid":
-                            log.debug("抖音作品健康检查 API 空响应(%s)，账号#%s 回退浏览器", err, aid)
-                            items, err = await fetch_account_works(
-                                self.browser, identity, platform, uid,
-                                block_media=bool(self.cfg.engine.block_media_resources))
+                        items, err = [], ""
+                        eng = self.cfg.engine
+                        if (
+                            bool(getattr(eng, "douyin_open_cli_enabled", False))
+                            and bool(getattr(eng, "douyin_open_cli_use_for_account_works", True))
+                        ):
+                            from app.platforms.douyin.open_cli import (
+                                DouyinOpenCliClient,
+                                find_douyin_open_cli,
+                                read_account_cli_meta,
+                                resolve_douyin_cli_data_dir,
+                            )
+                            cli_path = str(getattr(eng, "douyin_open_cli_path", "") or "")
+                            data_dir = resolve_douyin_cli_data_dir(
+                                self.cfg.db_path,
+                                getattr(self.cfg, "profiles_dir", ""),
+                            )
+                            if (
+                                find_douyin_open_cli(cli_path)
+                                and read_account_cli_meta(data_dir, aid).get("logged_in")
+                            ):
+                                cli_client = DouyinOpenCliClient(
+                                    binary_path=cli_path,
+                                    data_dir=data_dir,
+                                    account_id=aid,
+                                    timeout_seconds=float(
+                                        getattr(eng, "douyin_open_cli_timeout_seconds", 120) or 120
+                                    ),
+                                )
+                                cli_items, cli_err = await cli_client.fetch_own_videos(max_pages=10, count=30)
+                                if not cli_err and cli_items:
+                                    items, err = cli_items, ""
+                                else:
+                                    log.debug("作品健康:抖音官方 CLI 账号#%s 未命中(%s)，回退常规接口", aid, cli_err[:120])
+                        if not items:
+                            with get_session() as s:
+                                acc_row = s.get(DouyinAccount, aid)
+                                state = (acc_row.storage_state or acc_row.creator_storage_state or "") if acc_row else ""
+                                ua = self._direct_request_ua(identity if identity is not None else acc_row)
+                                proxy = (acc_row.proxy or "") if acc_row else ""
+                            items, err = await fetch_douyin_account_works_api(
+                                dy_cookie_from_state(state), ua, uid,
+                                timeout=self.cfg.engine.request_timeout_seconds,
+                                proxy=proxy,
+                                environment=douyin_client_environment(identity))
+                            if not items and self.cfg.engine.douyin_read_mode == "hybrid":
+                                log.debug("抖音作品健康检查 API 空响应(%s)，账号#%s 回退浏览器", err, aid)
+                                items, err = await fetch_account_works(
+                                    self.browser, identity, platform, uid,
+                                    block_media=bool(self.cfg.engine.block_media_resources))
                     elif platform == "tiktok" and str(getattr(self.cfg.engine, "tiktok_read_mode", "native") or "native").lower() in {"native", "auto"}:
                         from app.browser.hub_works import _norm_tiktok_work
                         with get_session() as s:
@@ -1713,6 +1748,11 @@ class HealthProbeMixin:
                     rec = AccountWork(platform=platform, account_id=account_id,
                                       fetched_at=now, **w)
                     s.add(rec); s.flush()
+                try:
+                    from app.api.account_works import _record_work_metrics
+                    _record_work_metrics(s, rec, now)
+                except Exception as metrics_exc:
+                    log.debug("作品健康:写指标快照失败 %s", metrics_exc)
                 ct = rec.create_time or 0
                 if ct and ct < cutoff:
                     s.add(rec); continue          # 太老,不体检

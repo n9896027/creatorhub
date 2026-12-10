@@ -124,6 +124,37 @@ def find_douyin_open_cli(custom_path: str = "") -> str:
     return ""
 
 
+def resolve_douyin_cli_data_dir(
+    db_path: str | Path,
+    profiles_dir: str | Path = "",
+) -> Path:
+    """解析 douyin_open_cli 根目录所在的 data_dir，兼容软链接 creatorhub.db。
+
+    当 ``data/creatorhub.db`` 是指向外部目录（如 ``hub-db/creatorhub.db``）的软链接时，
+    直接 ``.resolve().parent`` 会跳离原数据目录导致找不到 ``data/douyin_open_cli``。
+    优先保留未解软链接的逻辑父目录，若对应 ``douyin_open_cli`` 不存在再依次探测
+    ``profiles_dir`` 父目录与物理父目录。
+    """
+    raw_db = Path(os.path.abspath(os.path.expanduser(str(db_path or "./data/creatorhub.db"))))
+    logical_dir = raw_db.parent
+    candidates: list[Path] = [logical_dir]
+    if profiles_dir:
+        raw_prof = Path(os.path.abspath(os.path.expanduser(str(profiles_dir))))
+        prof_parent = raw_prof.parent
+        if prof_parent not in candidates:
+            candidates.append(prof_parent)
+    try:
+        resolved_dir = Path(db_path).expanduser().resolve().parent
+        if resolved_dir not in candidates:
+            candidates.append(resolved_dir)
+    except OSError:
+        pass
+    for cand in candidates:
+        if (cand / "douyin_open_cli").is_dir():
+            return cand
+    return logical_dir
+
+
 def cli_root_dir(data_dir: str | Path) -> Path:
     return Path(data_dir).expanduser().resolve() / "douyin_open_cli"
 

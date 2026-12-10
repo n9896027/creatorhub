@@ -9,6 +9,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlmodel import select
 
 from app import runtime as app_runtime
@@ -22,6 +23,7 @@ from app.platforms.douyin.open_cli import (
     DouyinOpenCliClient,
     find_douyin_open_cli,
     read_account_cli_meta,
+    resolve_douyin_cli_data_dir,
 )
 from app.platforms.facebook import FacebookClient
 from app.platforms.instagram import InstagramClient
@@ -36,6 +38,93 @@ from app.services.session_keepalive import persist_refreshed_session
 from app.transport_matrix import douyin_client_environment, resolve_transport
 
 router = APIRouter()
+
+
+def _sync_post_watch_metrics(
+    session,
+    work: AccountWork,
+    job: DispatchJob | None,
+    account: DouyinAccount | None,
+    asset: ContentAsset | None,
+    captured: str,
+) -> None:
+    """将作品最新播放/互动指标同步回写 wp_post_watch（非 X 平台回流闭环）。"""
+    try:
+        has_table = session.exec(
+            text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wp_post_watch' LIMIT 1")
+        ).first()
+        if not has_table:
+            return
+    except Exception:
+        return
+
+    impressions = int(work.play_count or 0)
+    engagements = (
+        int(work.like_count or 0)
+        + int(work.comment_count or 0)
+        + int(work.share_count or 0)
+        + int(work.collect_count or 0)
+    )
+    watch_row = None
+    if job is not None and job.id is not None:
+        watch_row = session.exec(
+            text("SELECT id FROM wp_post_watch WHERE dispatch_job_id = :jid LIMIT 1").bindparams(
+                jid=int(job.id)
+            )
+        ).first()
+    if watch_row is None and work.item_id:
+        watch_row = session.exec(
+            text(
+                "SELECT id FROM wp_post_watch WHERE platform = :pf AND remote_post_id = :rid LIMIT 1"
+            ).bindparams(pf=str(work.platform or ""), rid=str(work.item_id))
+        ).first()
+
+    if watch_row is not None:
+        watch_id = int(watch_row[0])
+        session.exec(
+            text(
+                """UPDATE wp_post_watch
+                   SET latest_impressions = :imp,
+                       latest_engagements = :eng,
+                       last_checked_at = :ts,
+                       updated_at = :ts
+                   WHERE id = :wid"""
+            ).bindparams(imp=impressions, eng=engagements, ts=captured, wid=watch_id)
+        )
+    elif job is not None and job.id is not None and str(job.state or "").upper() == "SUCCEEDED":
+        session.exec(
+            text(
+                """INSERT INTO wp_post_watch (
+                       dispatch_job_id, asset_id, variant_id, account_id, account_pk,
+                       platform, region, remote_post_id, x_oauth_slot, pillar,
+                       content_format, published_at, current_wave, next_check_at,
+                       last_checked_at, watch_state, latest_impressions,
+                       latest_engagements, latest_clicks, updated_at
+                   ) VALUES (
+                       :jid, :aid, :vid, :acct_txt, :acct_pk,
+                       :pf, :region, :rid, :slot, :pillar,
+                       :fmt, :pub_at, 1, :ts,
+                       :ts, 'ACTIVE', :imp,
+                       :eng, 0, :ts
+                   )"""
+            ).bindparams(
+                jid=int(job.id),
+                aid=job.asset_id,
+                vid=job.variant_id,
+                acct_txt=str(work.account_id),
+                acct_pk=int(work.account_id),
+                pf=str(work.platform or ""),
+                region=str(job.region or (account.region if account else "") or ""),
+                rid=str(work.item_id or job.remote_post_id or ""),
+                slot=str(job.x_oauth_slot or ""),
+                pillar=str(asset.pillar if asset else "uncategorized"),
+                fmt=str(asset.content_format if asset else ""),
+                pub_at=str(job.published_at or captured),
+                ts=captured,
+                imp=impressions,
+                eng=engagements,
+            )
+        )
 
 
 def _record_work_metrics(session, work: AccountWork, captured_at: datetime) -> None:
@@ -77,6 +166,7 @@ def _record_work_metrics(session, work: AccountWork, captured_at: datetime) -> N
             setattr(snapshot, key, value)
     session.add(snapshot)
     session.add(work)
+    _sync_post_watch_metrics(session, work, job, account, asset, captured)
 
 
 # ─────────── 本账号管理:作品 ───────────
@@ -182,7 +272,10 @@ async def sync_account_works(account_id: int, async_mode: bool = False):
         if platform == "douyin" and effective_mode in {"api", "hybrid"}:
             eng = app_runtime.cfg.engine
             cli_path = str(getattr(eng, "douyin_open_cli_path", "") or "")
-            data_dir = Path(app_runtime.cfg.db_path).expanduser().resolve().parent
+            data_dir = resolve_douyin_cli_data_dir(
+                app_runtime.cfg.db_path,
+                getattr(app_runtime.cfg, "profiles_dir", ""),
+            )
             if (
                 bool(getattr(eng, "douyin_open_cli_enabled", False))
                 and bool(getattr(eng, "douyin_open_cli_use_for_account_works", True))

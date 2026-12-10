@@ -16,6 +16,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -122,10 +123,70 @@ def child_command(*args: str) -> list[str]:
     return [sys.executable, str(Path(__file__).resolve()), *args]
 
 
+def _is_writable_tmpdir(path_str: str) -> bool:
+    candidate = str(path_str or "").strip()
+    if not candidate:
+        return False
+    try:
+        p = Path(candidate)
+        if not p.is_dir() or not os.access(str(p), os.W_OK | os.X_OK):
+            return False
+        fd, probe = tempfile.mkstemp(prefix=".wh-tmp-probe-", dir=str(p))
+        try:
+            os.close(fd)
+        finally:
+            try:
+                os.unlink(probe)
+            except OSError:
+                pass
+        return True
+    except OSError:
+        return False
+
+
+def ensure_writable_tmpdir() -> str:
+    """校验并自愈 TMPDIR / tempfile.tempdir，避免桌面进程及后端继承已销毁的临时目录。"""
+    current = str(os.environ.get("TMPDIR") or "").strip()
+    if _is_writable_tmpdir(current):
+        if tempfile.tempdir and not _is_writable_tmpdir(str(tempfile.tempdir)):
+            tempfile.tempdir = current
+        return current
+    candidates: list[str] = []
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["getconf", "DARWIN_USER_TEMP_DIR"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            darwin_tmp = str(proc.stdout or "").strip()
+            if darwin_tmp:
+                candidates.append(darwin_tmp)
+        except Exception:
+            pass
+    candidates.append("/tmp")
+    safe_dir = "/tmp"
+    for cand in candidates:
+        if _is_writable_tmpdir(cand):
+            safe_dir = cand
+            break
+    os.environ["TMPDIR"] = safe_dir
+    for key in ("TEMP", "TMP"):
+        val = str(os.environ.get(key) or "").strip()
+        if val and not _is_writable_tmpdir(val):
+            os.environ[key] = safe_dir
+    tempfile.tempdir = safe_dir
+    return safe_dir
+
+
 def utf8_child_environment(**overrides: str) -> dict[str, str]:
     """Return a deterministic Unicode environment for Python child processes."""
+    safe_tmpdir = ensure_writable_tmpdir()
     env = {
         **os.environ,
+        "TMPDIR": safe_tmpdir,
         "PYTHONUTF8": "1",
         "PYTHONIOENCODING": "utf-8",
         "PYTHONUNBUFFERED": "1",
@@ -184,6 +245,7 @@ def serve(home: Path, session: str, install_browser: bool, parent_pid=0) -> int:
 
 
 def _serve(home: Path, session: str, install_browser: bool) -> int:
+    ensure_writable_tmpdir()
     os.chdir(home)
     os.environ["CREATORHUB_CONFIG_PATH"] = str(home / "config.yaml")
     os.environ.setdefault("CREATORHUB_LOG_DIR", str(home / "logs"))
@@ -653,6 +715,7 @@ class Launcher:
 
 
 def main() -> int:
+    ensure_writable_tmpdir()
     parser = argparse.ArgumentParser()
     parser.add_argument("--serve", action="store_true")
     parser.add_argument("--session", default="")

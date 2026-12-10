@@ -1334,6 +1334,66 @@ async def _wait_channels_cover_ready(page, *, timeout_seconds: float = 60.0) -> 
         await human_wait(page, 1500)
 
 
+_CHANNELS_GUIDE_DISMISS_LABELS = (
+    "我知道了",
+    "知道了",
+    "好的",
+    "关闭提示",
+    "跳过引导",
+    "暂不",
+    "下次再说",
+)
+_CHANNELS_GUIDE_DISMISS_SELECTORS = tuple(
+    f'{tag}:has-text("{label}")'
+    for label in _CHANNELS_GUIDE_DISMISS_LABELS
+    for tag in ("button", ".weui-desktop-btn", '[role="button"]')
+)
+_CHANNELS_DESTRUCTIVE_BTN_KEYWORDS = ("切换", "删除", "离开", "放弃", "退出", "清空", "确定取消")
+
+
+async def _dismiss_channels_onboarding_masks(page, *, max_rounds: int = 4) -> int:
+    """上传前自动探测并关闭视频号发布页的「我知道了 / 知道了」等非破坏性新手引导遮罩。"""
+    dismissed = 0
+    await _dismiss_channels_switch_dialog(page)
+    for _ in range(max(1, int(max_rounds))):
+        clicked_this_round = False
+        for frame in getattr(page, "frames", [page]):
+            for sel in _CHANNELS_GUIDE_DISMISS_SELECTORS:
+                try:
+                    loc = frame.locator(sel)
+                    cnt = min(await loc.count(), 6)
+                except Exception:
+                    continue
+                for idx in range(cnt):
+                    cand = loc.nth(idx)
+                    try:
+                        if not await cand.is_visible():
+                            continue
+                        text = str(await cand.inner_text() or "").strip()
+                        if not text or len(text) > 16:
+                            continue
+                        if any(bad in text for bad in _CHANNELS_DESTRUCTIVE_BTN_KEYWORDS):
+                            continue
+                        if not any(ok in text for ok in _CHANNELS_GUIDE_DISMISS_LABELS):
+                            continue
+                        await DEFAULT_HUMAN_ENGINE.click_locator(cand, page=page, timeout=2000)
+                        dismissed += 1
+                        clicked_this_round = True
+                        log.info("[channels_publish] 已自动关闭视频号引导遮罩按钮: %s", text)
+                        await human_wait(page, 350)
+                        break
+                    except Exception:
+                        continue
+                if clicked_this_round:
+                    break
+            if clicked_this_round:
+                break
+        if not clicked_this_round:
+            break
+        await _dismiss_channels_switch_dialog(page)
+    return dismissed
+
+
 async def _dismiss_channels_switch_dialog(page) -> None:
     """关闭偶发遮挡表单的「切换视频号」非强制提示框。"""
     for frame in page.frames:
@@ -1964,15 +2024,19 @@ async def publish_channels(mgr: BrowserManager, identity: Identity,
                 or channels_state["logged_out"]):
             return False, "", f"logged_out:视频号助手未登录(落到 {page.url})"
 
+        await _dismiss_channels_onboarding_masks(page)
+
         if media_type != "images" and "/post/create" not in str(page.url or ""):
             if await _click_in_frames(page, _CREATE_VIDEO_BTN, timeout=5000):
                 await human_wait(page, 3000)
+                await _dismiss_channels_onboarding_masks(page)
 
         # 图文:点左侧「图文」→ 图文列表页 → 点「发表图文」→ 图文发布表单
         # (视频号 UI 在 micro/content iframe 里,按钮要跨 frame 点)
         if media_type == "images":
             await _click_in_frames(page, _IMAGE_NAV, timeout=4000)
             await human_wait(page, 2000)
+            await _dismiss_channels_onboarding_masks(page)
             if await _click_in_frames(page, _CREATE_IMAGE_BTN, timeout=5000):
                 await human_wait(page, 2500)
             else:
@@ -1980,28 +2044,38 @@ async def publish_channels(mgr: BrowserManager, identity: Identity,
                 return False, "", f"未找到「发表图文」按钮,无法进图文发布页。DOM诊断: {diag}"
 
         await _notify_stage(on_stage, "正在上传媒体并等待处理…")
+        await _dismiss_channels_onboarding_masks(page)
         want = files if media_type == "images" else files[:1]
         uploaded = False
-        # 首选:直接给隐藏 <input type=file> 塞文件(不弹原生对话框,最稳)
-        up, _fr = await _find_in_frames(page, _FILE_SEL)
-        if up is not None:
-            try:
-                await up.set_input_files(want, timeout=20000)
-                uploaded = True
-            except Exception:
-                uploaded = False
-        # 兜底:input 是点击时按需创建 —— 用 expect_file_chooser 拦截原生文件框(关键!
-        # 裸点上传区会弹 Windows「打开」对话框把 Patchright 卡死,必须这样接管)
-        if not uploaded:
-            try:
-                async with page.expect_file_chooser(timeout=10000) as fc_info:
-                    if not await _click_in_frames(page, _UPLOAD_ZONE, timeout=4000):
-                        raise RuntimeError("未点到上传区")
-                chooser = await fc_info.value
-                await chooser.set_files(want)
-                uploaded = True
-            except Exception:
-                uploaded = False
+        for upload_attempt in range(2):
+            # 首选:直接给隐藏 <input type=file> 塞文件(不弹原生对话框,最稳)
+            up, _fr = await _find_in_frames(page, _FILE_SEL)
+            if up is not None:
+                try:
+                    await up.set_input_files(want, timeout=20000)
+                    uploaded = True
+                except Exception:
+                    uploaded = False
+            # 兜底:input 是点击时按需创建 —— 用 expect_file_chooser 拦截原生文件框(关键!
+            # 裸点上传区会弹 Windows「打开」对话框把 Patchright 卡死,必须这样接管)
+            if not uploaded:
+                try:
+                    async with page.expect_file_chooser(timeout=10000) as fc_info:
+                        if not await _click_in_frames(page, _UPLOAD_ZONE, timeout=4000):
+                            raise RuntimeError("未点到上传区")
+                    chooser = await fc_info.value
+                    await chooser.set_files(want)
+                    uploaded = True
+                except Exception:
+                    uploaded = False
+            if uploaded:
+                break
+            if upload_attempt == 0:
+                dismissed_cnt = await _dismiss_channels_onboarding_masks(page)
+                if dismissed_cnt > 0:
+                    await human_wait(page, 1000)
+                else:
+                    break
         if not uploaded:
             diag = await _collect_diag(page, "upload-failed")
             return False, "", (f"上传失败(未找到可用上传入口/文件选择器)。DOM诊断: {diag}")

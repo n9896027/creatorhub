@@ -78,11 +78,47 @@ _SAFE_NON_COVER_MODAL_DISMISS_RE = re.compile(
 _SUCCESS_TEXT = (
     "Video published",
     "Your post is being processed",
+    "Your video has been uploaded",
+    "Your video is being uploaded",
+    "Your video is now live",
+    "Post uploaded",
+    "Video uploaded",
+    "Post scheduled",
     "Manage your posts",
     "Upload another video",
     "视频已发布",
     "发布成功",
+    "视频正在处理",
+    "已发布",
     "管理作品",
+    "管理你的作品",
+    "查看作品",
+)
+_POST_CONFIRM_MODAL_BUTTON_TEXTS = (
+    "Post now",
+    "Continue to post",
+    "Post anyway",
+    "Confirm",
+    "Continue",
+    "Post",
+    "立即发布",
+    "仍要发布",
+    "继续发布",
+    "确认发布",
+    "确认",
+    "确定",
+)
+_POST_CONFIRM_MODAL_REJECT_TEXTS = (
+    "cancel",
+    "discard",
+    "back",
+    "close",
+    "delete",
+    "取消",
+    "放弃",
+    "返回",
+    "关闭",
+    "删除",
 )
 _DRAFT_SUCCESS_TEXT = (
     "Saved to drafts",
@@ -188,6 +224,10 @@ _COVER_TRIGGER_SELECTORS = (
     'button[data-testid*="cover" i]:not([data-testid*="discover" i]):not([data-testid*="recover" i]), '
     '[role="button"][data-testid*="cover" i]:not([data-testid*="discover" i]):not([data-testid*="recover" i])',
     '[data-e2e*="edit-cover" i], [data-e2e*="edit_cover" i], [data-e2e*="cover-edit" i]',
+    '[class*="TUXButton" i]:has-text("Edit cover"), [class*="TUXButton" i]:has-text("编辑封面")',
+    'div[class*="cover-container" i] button, div[class*="coverContainer" i] button',
+    'div[class*="cover-wrapper" i] button, div[class*="coverWrapper" i] button',
+    'div[class*="cover-preview" i] button, div[class*="coverPreview" i] button',
     '[class*="edit-cover" i], [class*="editCover" i], '
     '[class*="cover-edit" i], [class*="coverEdit" i], '
     '[class*="change-cover" i], [class*="changeCover" i], '
@@ -1619,6 +1659,42 @@ _DRAFT_BUTTON_TEXTS = frozenset({
 })
 
 
+async def _confirm_post_submit_modal(page) -> bool:
+    """兼容点击 Post 后弹出的二次确认 / 版权检查继续发布 / AIGC 提示弹窗。"""
+    for modal in await _iter_visible_modals(page):
+        for label in _POST_CONFIRM_MODAL_BUTTON_TEXTS:
+            for sel in (f'button:has-text("{label}")', f'[role="button"]:has-text("{label}")'):
+                try:
+                    loc = modal.locator(sel)
+                    cnt = min(await loc.count(), 4)
+                except Exception:
+                    continue
+                for idx in range(cnt):
+                    cand = loc.nth(idx)
+                    try:
+                        if not await cand.is_visible() or not await _is_locator_enabled(cand):
+                            continue
+                        text = str(await cand.inner_text() or "").strip()
+                        low = text.lower()
+                        if not text or len(text) > 32:
+                            continue
+                        if any(bad in low for bad in _POST_CONFIRM_MODAL_REJECT_TEXTS):
+                            continue
+                        if label.lower() != low and label.lower() not in low:
+                            continue
+                        try:
+                            await cand.scroll_into_view_if_needed(timeout=2000)
+                        except Exception:
+                            pass
+                        await DEFAULT_HUMAN_ENGINE.click_locator(cand, page=page, timeout=3000)
+                        _log(f"已点击 TikTok 发布确认弹窗按钮: {text}")
+                        await human_wait(page, 600)
+                        return True
+                    except Exception:
+                        continue
+    return False
+
+
 async def _is_publish_button_disabled(candidate) -> bool:
     try:
         if await candidate.get_attribute("disabled") is not None:
@@ -2190,31 +2266,62 @@ async def publish_tiktok(
             return False, "", f"{wait_detail}诊断截图:{png or 'data/debug'}"
 
         if cover_path:
-            cover_err = await _apply_tiktok_cover(page, cover_path, on_stage=on_stage)
+            cover_applied = False
+            cover_err = ""
+            try:
+                cover_err = await _apply_tiktok_cover(page, cover_path, on_stage=on_stage)
+                cover_applied = not cover_err
+            except Exception as cover_exc:
+                cover_err = f"自定义封面设置异常({cover_exc!r})"
+                cover_applied = False
+
             if cover_err:
-                png = await _dump(page, "cover-failed")
-                return False, "", f"{cover_err}。诊断截图:{png or 'data/debug'}"
-            await _notify_stage(on_stage, f"自定义封面已应用，确认「{action_label}」按钮就绪…")
-            button, wait_status, wait_detail = await _wait_publish_button(
-                page,
-                save_as_draft=save_as_draft,
-                timeout_seconds=max(60, min(180, effective_upload_timeout // 4)),
-                on_stage=on_stage,
-                net_monitor=net_monitor,
-                size_label=size_label,
-                action_label=action_label,
-            )
-            if wait_status == "logged_out":
-                await _dump(page, "logged-out")
-                return False, "", "logged_out:TikTok 登录态已失效，请先重新登录"
-            if wait_status == "rejected":
-                await _dump(page, "upload-rejected")
-                return False, "", f"TikTok 拒绝上传:{wait_detail}"
-            if button is None:
-                png = await _dump(page, "post-cover-not-ready")
-                return False, "", f"设置自定义封面后未就绪：{wait_detail}诊断截图:{png or 'data/debug'}"
+                if cover_err.startswith("TikTok 拒绝上传:"):
+                    png = await _dump(page, "cover-failed")
+                    return False, "", f"{cover_err}。诊断截图:{png or 'data/debug'}"
+                _log(f"[warn] 自定义封面失败，降级跳过并继续发布: {cover_err}")
+                await _notify_stage(
+                    on_stage,
+                    f"自定义封面未能设置（{cover_err}），已自动跳过并继续发布…",
+                )
+                try:
+                    await page.keyboard.press("Escape")
+                    await human_wait(page, 300)
+                except Exception:
+                    pass
+                await _dismiss_blocking_non_cover_modals(page)
+
+            if cover_applied:
+                await _notify_stage(on_stage, f"自定义封面已应用，确认「{action_label}」按钮就绪…")
+                button, wait_status, wait_detail = await _wait_publish_button(
+                    page,
+                    save_as_draft=save_as_draft,
+                    timeout_seconds=max(60, min(180, effective_upload_timeout // 4)),
+                    on_stage=on_stage,
+                    net_monitor=net_monitor,
+                    size_label=size_label,
+                    action_label=action_label,
+                )
+                if wait_status == "logged_out":
+                    await _dump(page, "logged-out")
+                    return False, "", "logged_out:TikTok 登录态已失效，请先重新登录"
+                if wait_status == "rejected":
+                    await _dump(page, "upload-rejected")
+                    return False, "", f"TikTok 拒绝上传:{wait_detail}"
+                if button is None:
+                    png = await _dump(page, "post-cover-not-ready")
+                    return False, "", f"设置自定义封面后未就绪：{wait_detail}诊断截图:{png or 'data/debug'}"
+            else:
+                refreshed_btn = await _publish_button(page, save_as_draft=save_as_draft)
+                if refreshed_btn is not None:
+                    button = refreshed_btn
 
         await _dismiss_blocking_non_cover_modals(page)
+        try:
+            await button.scroll_into_view_if_needed(timeout=4000)
+            await human_wait(page, 250)
+        except Exception:
+            pass
         await _notify_submit(on_submit)
         clicked = True
         await DEFAULT_HUMAN_ENGINE.click_locator(button, page=page, timeout=5000)
@@ -2239,16 +2346,25 @@ async def publish_tiktok(
                     await DEFAULT_HUMAN_ENGINE.click_locator(confirm_draft, page=page, timeout=3000)
                 except Exception:
                     pass
+        else:
+            await human_wait(page, 1000)
+            await _confirm_post_submit_modal(page)
 
         deadline = asyncio.get_running_loop().time() + max(90, int(timeout_seconds))
         verify_notified = False
+        confirm_clicks = 0
         success_texts = _DRAFT_SUCCESS_TEXT if save_as_draft else _SUCCESS_TEXT
         while asyncio.get_running_loop().time() < deadline:
             current = str(page.url or "").lower()
             if any(part in current for part in (
-                    "/tiktokstudio/content", "/creator-center/content",
+                    "/tiktokstudio/content", "/tiktokstudio/posts",
+                    "/creator-center/content", "/creator-center/posts",
                     "/creator-center/manage", "/draft")):
                 return True, str(page.url or MANAGE_URL), ""
+            if not save_as_draft and confirm_clicks < 2:
+                if await _confirm_post_submit_modal(page):
+                    confirm_clicks += 1
+                    continue
             success = await _visible_text(page, success_texts)
             if success:
                 return True, MANAGE_URL, ""

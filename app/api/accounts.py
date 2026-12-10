@@ -24,7 +24,11 @@ from app.browser.ip_fingerprint import derive_ip_fingerprint
 from app.db import get_session
 from app.logging_setup import sanitize_log_text
 from app.models import AccountRiskState, AccountWork, DouyinAccount, FollowEdge, MonitorTarget
-from app.platforms.douyin.open_cli import cleanup_account_cli_auth, read_account_cli_meta
+from app.platforms.douyin.open_cli import (
+    cleanup_account_cli_auth,
+    read_account_cli_meta,
+    resolve_douyin_cli_data_dir,
+)
 from app.platforms.rednote import has_web_session as rednote_has_web_session
 from app.platforms.xhs import has_creator_cookies
 from app.progress_hub import progress_hub
@@ -192,7 +196,10 @@ async def list_accounts(platform: str | None = None):
                 .group_by(AccountWork.account_id)
             ).all():
                 work_counts[int(aid)] = int(cnt or 0)
-        data_dir = Path(app_runtime.cfg.db_path).expanduser().resolve().parent
+        data_dir = resolve_douyin_cli_data_dir(
+            app_runtime.cfg.db_path,
+            getattr(app_runtime.cfg, "profiles_dir", ""),
+        )
         out = []
         for a in accs:
             cli_meta = read_account_cli_meta(data_dir, a.id) if (a.platform == "douyin" and a.id) else {}

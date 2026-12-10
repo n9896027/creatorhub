@@ -25,6 +25,7 @@ from app.platforms.douyin.open_cli import (
     install_douyin_open_cli,
     is_cli_meta_stale,
     read_account_cli_meta,
+    resolve_douyin_cli_data_dir,
 )
 
 router = APIRouter()
@@ -40,7 +41,10 @@ class DouyinCliInstallIn(BaseModel):
 
 
 def _data_dir() -> Path:
-    return Path(app_runtime.cfg.db_path).expanduser().resolve().parent
+    return resolve_douyin_cli_data_dir(
+        app_runtime.cfg.db_path,
+        getattr(app_runtime.cfg, "profiles_dir", ""),
+    )
 
 
 def _client_for(account_id: int | None = None) -> DouyinOpenCliClient:

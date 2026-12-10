@@ -166,10 +166,51 @@ async def _find_first_visible(page, selectors: Sequence[str], timeout_ms: int = 
 
 
 async def _set_contenteditable_text(page, locator, text: str) -> None:
+    try:
+        await locator.scroll_into_view_if_needed(timeout=3000)
+    except Exception:
+        pass
     await DEFAULT_HUMAN_ENGINE.click_locator(locator, page=page, timeout=5000)
-    await human_wait(page, 250)
-    await page.keyboard.press("Control+A")
-    await page.keyboard.press("Backspace")
+    try:
+        await locator.evaluate("(el) => { if (el && typeof el.focus === 'function') el.focus(); }")
+    except Exception:
+        pass
+    await human_wait(page, 200)
+    # 先全选清空（同时覆盖 macOS Meta+A 与 Win/Linux Control+A 以及 fill("")），
+    # 彻底消除 YouTube Studio 预填文件名拼接到标题末尾的缺陷。
+    try:
+        await page.keyboard.press("Meta+A")
+        await page.keyboard.press("Backspace")
+    except Exception:
+        pass
+    try:
+        await page.keyboard.press("Control+A")
+        await page.keyboard.press("Backspace")
+    except Exception:
+        pass
+    try:
+        await locator.fill("")
+    except Exception:
+        pass
+    try:
+        remaining = str(await locator.evaluate("(el) => (el.innerText || el.textContent || '').trim()") or "")
+    except Exception:
+        remaining = ""
+    if remaining:
+        try:
+            await locator.evaluate(
+                """(el) => {
+                    el.focus();
+                    document.execCommand('selectAll', false, null);
+                    document.execCommand('delete', false, null);
+                    if ((el.textContent || '').trim()) {
+                        el.textContent = '';
+                    }
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                }"""
+            )
+        except Exception:
+            pass
     await human_wait(page, 180)
     try:
         await page.keyboard.insert_text(text)
@@ -184,6 +225,22 @@ async def _set_contenteditable_text(page, locator, text: str) -> None:
             }""",
             text,
         )
+    # 写入后复核，若 Studio 仍残留预填文件名拼接则原子修正 DOM 文本
+    try:
+        actual = str(await locator.evaluate("(el) => (el.innerText || el.textContent || '').trim()") or "")
+        expected = str(text or "").strip()
+        if expected and actual and actual != expected and expected in actual:
+            await locator.evaluate(
+                """(el, val) => {
+                    el.focus();
+                    el.textContent = val;
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                }""",
+                text,
+            )
+    except Exception:
+        pass
     await human_wait(page, 300)
 
 

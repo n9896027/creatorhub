@@ -482,9 +482,13 @@ async def _execute_transcript_job(
                                 DouyinOpenCliClient,
                                 find_douyin_open_cli,
                                 list_authorized_account_ids,
+                                resolve_douyin_cli_data_dir,
                             )
                             cli_path = str(getattr(app_eng, "douyin_open_cli_path", "") or "")
-                            data_dir = Path(getattr(app_cfg, "db_path", "./data/creatorhub.db")).expanduser().resolve().parent
+                            data_dir = resolve_douyin_cli_data_dir(
+                                getattr(app_cfg, "db_path", "./data/creatorhub.db"),
+                                getattr(app_cfg, "profiles_dir", ""),
+                            )
                             auth_ids = list_authorized_account_ids(data_dir)
                             if auth_ids and find_douyin_open_cli(cli_path):
                                 _update_progress(

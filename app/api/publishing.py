@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import urlsplit
 import asyncio
 import json
+import os
 import uuid as _uuid
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
@@ -112,6 +113,28 @@ class PublishUpdate(BaseModel):
 
 
 _COVER_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+TWITTER_WEB_PUBLISH_ALLOW_ENV = "WANGPOHUB_ALLOW_TWITTER_WEB_PUBLISH"
+TWITTER_WEB_PUBLISH_BLOCK_MESSAGE = (
+    "X / Twitter 发布已统一收敛至 L3 官方 x_oauth_api 通道（含赛区隔离与预算闸），"
+    "默认禁止创建或执行网页端 publishtask；请改用 /api/l3/dispatch/batch。"
+)
+
+
+def is_twitter_web_publish_allowed() -> bool:
+    return str(os.environ.get(TWITTER_WEB_PUBLISH_ALLOW_ENV, "")).strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
+def ensure_twitter_web_publish_allowed(platform: str) -> None:
+    if str(platform or "").strip().lower() == "twitter" and not is_twitter_web_publish_allowed():
+        raise HTTPException(
+            422,
+            {
+                "code": "TWITTER_USE_L3_OAUTH_API",
+                "message": TWITTER_WEB_PUBLISH_BLOCK_MESSAGE,
+            },
+        )
 
 
 def _norm_publish_action(raw: str | None) -> str:
@@ -371,6 +394,7 @@ async def add_publish(body: PublishIn, request: Request = None):
                     400,
                     "该账号角色设为「仅采集号 (crawler)」，已物理禁止执行作品发布以隔离主号风控；请改选「发布主号 (publish)」或「混合号 (hybrid)」",
                 )
+            ensure_twitter_web_publish_allowed(acc.platform)
             publish_action = _norm_publish_action(body.publish_action)
             save_as_draft = bool(body.save_as_draft)
             bili_opts = dict(body.bili_options or {})
@@ -618,6 +642,7 @@ async def enqueue_publish_draft(tid: int):
         t = s.get(PublishTask, tid)
         if not t or t.archived:
             raise HTTPException(404, "发布任务不存在")
+        ensure_twitter_web_publish_allowed(t.platform)
         if t.status not in ("draft", "failed", "canceled"):
             raise HTTPException(400, f"任务状态为 {t.status}，无法重新入队")
         if t.scheduled_at and not t.scheduled_at_is_utc:
@@ -667,6 +692,7 @@ async def run_publish(tid: int, close_open_browser: bool = False, async_mode: bo
         t = s.get(PublishTask, tid)
         if not t or t.archived:
             return {"ok": False, "error": "任务不存在"}
+        ensure_twitter_web_publish_allowed(t.platform)
         if t.status == "draft":
             if t.scheduled_at and not t.scheduled_at_is_utc:
                 return {"ok": False, "error": "请先编辑并确认预约时区，再执行发布"}

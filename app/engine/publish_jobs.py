@@ -123,6 +123,9 @@ class PublishJobMixin:
             if target_platform == "instagram" and len(files) > 10:
                 raise ValueError("Instagram 轮播发布最多支持 10 个媒体文件")
             if target_platform == "twitter":
+                from app.api.publishing import TWITTER_WEB_PUBLISH_BLOCK_MESSAGE, is_twitter_web_publish_allowed
+                if not is_twitter_web_publish_allowed():
+                    raise ValueError(TWITTER_WEB_PUBLISH_BLOCK_MESSAGE)
                 if rec.media_type == "video" and len(files) > 1:
                     files = files[:1]
                 elif rec.media_type != "video" and len(files) > 4:
@@ -758,6 +761,11 @@ class PublishJobMixin:
                 mode=ig_write_mode, headed=True, channel=ig_channel)
 
         if platform == "twitter":
+            from app.api.publishing import TWITTER_WEB_PUBLISH_BLOCK_MESSAGE, is_twitter_web_publish_allowed
+            if not is_twitter_web_publish_allowed():
+                return await self._finish_publish(
+                    task_id, False, "", TWITTER_WEB_PUBLISH_BLOCK_MESSAGE,
+                    platform="twitter")
             if not state:
                 return await self._finish_publish(
                     task_id, False, "", "该账号未完成 Twitter 登录，请先在账号页登录或导入 Cookie",
