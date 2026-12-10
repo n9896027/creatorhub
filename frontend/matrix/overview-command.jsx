@@ -427,7 +427,7 @@ export function MatrixOverviewCommand({ ctx }) {
                         {list.map(item => {
                           const { acc, state } = item;
                           const name = acc.alias || acc.nickname || `账号 #${acc.id}`;
-                          const handle = acc.douyin_id ? `@${acc.douyin_id}` : acc.oauth_slot ? `slot ${acc.oauth_slot}` : `#${acc.id}`;
+                          const handle = acc.douyin_id ? (String(acc.douyin_id).startsWith("@") ? acc.douyin_id : `@${acc.douyin_id}`) : acc.oauth_slot ? `slot ${acc.oauth_slot}` : `#${acc.id}`;
                           const focused = !ctx.globalMode && acc.platform === ctx.platform;
                           return (
                             <button key={acc.id} type="button" className={`ov14-hit ov14-seat${focused ? " is-focused" : ""}`} onClick={() => openSeat(item)} title={`${name} · ${handle} · ${state.title}`}>
@@ -504,11 +504,11 @@ export function MatrixOverviewCommand({ ctx }) {
           </div>
           <div className="ov14-loop" aria-label="早晚策略闭环">
             <span className={strategy ? "is-done" : ""} title={strategy ? `明日策略 ${strategy.strategy_date || ""} · r${strategy.policy_revision ?? "—"}` : "尚未生成，21:00 自动写入"}>
-              <i aria-hidden="true" />{rsi.schedule?.nightly_review || "21:00"} 复盘<small>{!ready ? "—" : strategy ? `已生成 ${String(strategy.strategy_date || "").slice(5)}` : "未生成"}</small>
+              <i aria-hidden="true" />{rsi.schedule?.nightly_review || "21:00"} 复盘<small>{!ready ? "—" : strategy ? `已出 ${String(strategy.strategy_date || "").slice(5)}` : "未生成"}</small>
             </span>
             <em aria-hidden="true">→</em>
             <span className={brief ? "is-done" : ""} title={brief ? `产研简报 ${brief.strategy_date || ""} · ${brief.instructions?.length || 0} 条指令` : "尚未读取，次日 09:30 自动写入"}>
-              <i aria-hidden="true" />{rsi.schedule?.morning_brief || "09:30"} 简报<small>{!ready ? "—" : brief ? `已生成 ${String(brief.strategy_date || "").slice(5)}` : "未生成"}</small>
+              <i aria-hidden="true" />{rsi.schedule?.morning_brief || "09:30"} 简报<small>{!ready ? "—" : brief ? `已出 ${String(brief.strategy_date || "").slice(5)}` : "未生成"}</small>
             </span>
           </div>
           <p className="ov14-rsi-last">
