@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -29,6 +30,7 @@ router = APIRouter()
 
 ORCA_APP_BIN = "/Applications/Orca.app/Contents/Resources/bin/orca"
 ACTIVE_CHAT_FLAG = "xiaobu_active_chat_id"
+_ATTACHMENT_PATH_RE = re.compile(r'@(?:"[^"\n]*"|\S+)')
 SAFE_ENV_KEYS = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR")
 
 
@@ -194,20 +196,25 @@ def _message_payload(session, limit: int) -> dict:
     }
 
 
-def _option_label(option) -> str:
-    if isinstance(option, str):
-        return option
-    if isinstance(option, dict):
-        for key in ("label", "text", "value", "title"):
-            if option.get(key) not in (None, ""):
-                return str(option[key])
-    return str(option)
+def _normalize_option(item) -> Optional[dict]:
+    if isinstance(item, dict):
+        label = str(item.get("label") or item.get("text") or item.get("value") or item.get("title") or "").strip()
+        detail = str(item.get("detail") or item.get("description") or "").strip()
+    elif isinstance(item, str):
+        label, detail = item.strip(), ""
+    else:
+        return None
+    if not label:
+        return None
+    return {"label": label, **({"detail": detail} if detail else {})}
 
 
 def _normalize_questions(raw) -> list[dict]:
     if isinstance(raw, dict):
         if isinstance(raw.get("questions"), list):
             return _normalize_questions(raw["questions"])
+        if not any(raw.get(key) for key in ("prompt", "question", "ask", "title")):
+            return []
         raw = [raw]
     if isinstance(raw, str):
         return [{"prompt": raw, "options": [], "recommended": None}] if raw.strip() else []
@@ -220,45 +227,78 @@ def _normalize_questions(raw) -> list[dict]:
         if not isinstance(question, dict):
             continue
         prompt = question.get("prompt") or question.get("question") or question.get("ask") or question.get("title") or ""
-        options = [_option_label(item) for item in (question.get("options") or [])]
+        if isinstance(prompt, (dict, list)):
+            questions.extend(_normalize_questions(prompt))
+            continue
+        options = [option for option in (_normalize_option(item) for item in (question.get("options") or [])) if option]
+        if not str(prompt).strip() and not options:
+            continue
         questions.append({
-            "prompt": str(prompt),
-            "options": [{"label": label} for label in options],
+            "prompt": str(prompt).strip(),
+            "options": options,
             "recommended": question.get("recommended"),
         })
     return questions
+
+
+def _ask_from_event(event: dict) -> tuple[list[dict], object, object]:
+    data = event.get("data")
+    if not isinstance(data, dict):
+        return [], None, None
+    for source in (data.get("ask"), data):
+        if not isinstance(source, dict):
+            continue
+        questions = _normalize_questions(source)
+        if questions:
+            return questions, source.get("context") or data.get("text"), source.get("version", data.get("version"))
+    return [], None, None
+
+
+def _clean_context(context) -> object:
+    if not isinstance(context, str):
+        return context
+    lines = []
+    for line in context.splitlines():
+        cleaned = _ATTACHMENT_PATH_RE.sub("", line).rstrip()
+        if cleaned.strip():
+            lines.append(cleaned)
+    return "\n".join(lines).strip() or None
 
 
 def _extract_ask(payload) -> tuple[list[dict], object, object]:
     if not isinstance(payload, dict):
         return [], None, None
     item = payload.get("item") if isinstance(payload.get("item"), dict) else payload
-    questions = _normalize_questions(item.get("question") or item.get("questions"))
-    context = item.get("context", payload.get("context"))
-    version = item.get("version", payload.get("version"))
+    events = [event for event in payload.get("events") or [] if isinstance(event, dict)]
+    questions, event_context, event_version = [], None, None
+    item_question = item.get("question")
+    fallback_text = None
+    if isinstance(item_question, dict):
+        target_event_id = item_question.get("eventId")
+        fallback_text = item_question.get("text")
+        if target_event_id:
+            for event in events:
+                if event.get("id") == target_event_id:
+                    questions, event_context, event_version = _ask_from_event(event)
+                    break
     if not questions:
-        for event in reversed(payload.get("events") or []):
-            if not isinstance(event, dict):
-                continue
-            data = event.get("data")
-            if not isinstance(data, dict):
-                continue
-            ask = data.get("ask")
-            if isinstance(ask, dict) and ask.get("questions"):
-                questions = _normalize_questions(ask.get("questions"))
-                if context in (None, ""):
-                    context = ask.get("context", data.get("text"))
-                if version is None:
-                    version = ask.get("version")
+        questions = _normalize_questions(item.get("questions") or item_question)
+    if not questions:
+        for event in reversed(events):
+            found, found_context, found_version = _ask_from_event(event)
+            if found:
+                questions = found
+                event_context, event_version = found_context, found_version
                 break
-            if data.get("questions"):
-                questions = _normalize_questions(data.get("questions"))
-                if context in (None, ""):
-                    context = data.get("context") or data.get("text")
-                if version is None:
-                    version = data.get("version")
-                break
-    return questions, context, version
+    context = item.get("context", payload.get("context"))
+    if context in (None, ""):
+        context = event_context
+    if context in (None, ""):
+        context = fallback_text
+    version = item.get("version", payload.get("version"))
+    if version is None:
+        version = event_version
+    return questions, _clean_context(context), version
 
 
 def _item_number(item) -> Optional[int]:

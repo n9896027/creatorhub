@@ -21,3 +21,16 @@ test("old model credential tab copy is no longer bundled", () => {
   assert.doesNotMatch(bundle, /API 密钥/);
   assert.doesNotMatch(bundle, /获取可用模型/);
 });
+
+test("decision cards avoid global header styles and show full option copy", () => {
+  const agent = fs.readFileSync(path.join(__dirname, "../../app/web/agent.css"), "utf8");
+  assert.match(bundle, /xb-card-head/);
+  assert.match(bundle, /xb-opt-detail/);
+  assert.match(bundle, /填写你的拍板意见或补充说明/);
+  assert.doesNotMatch(bundle, /状态：",(?:[A-Za-z_$][\w$]*)\.status\|\|"needs_you"/);
+  assert.match(bundle, /等待触发/);
+  assert.match(bundle, /已规划/);
+  assert.doesNotMatch(bundle, /该事项没有结构化问题/);
+  assert.doesNotMatch(agent, /\.xb-card>header/);
+  assert.doesNotMatch(agent, /\.xb-draft footer/);
+});

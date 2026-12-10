@@ -161,6 +161,112 @@ def test_hub_parses_orca_questions_and_local_badge(tmp_path, monkeypatch):
     assert logged[1]["args"] == ["bot", "item", "show", "185", "--json"]
 
 
+FAKE_REAL_ORCA = r"""#!/usr/bin/env python3
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+entry = {"args": args}
+for flag, field in (("--text-file", "text"), ("--body-file", "body")):
+    if flag in args:
+        with open(args[args.index(flag) + 1], encoding="utf-8") as handle:
+            entry[field] = handle.read()
+log = os.environ.get("WANGPO_FAKE_ORCA_LOG")
+if log:
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def out(data):
+    print(json.dumps(data, ensure_ascii=False))
+
+
+if args[:3] == ["bot", "item", "list"]:
+    out({"items": [
+        {"number": 2078, "title": "v0.13.3 验收", "status": "needs-you"},
+        {"number": 2079, "title": "已规划的事项", "status": "planned"},
+    ]})
+elif args[:3] == ["bot", "item", "show"]:
+    out({
+        "item": {"number": 2078, "title": "v0.13.3 验收", "status": "needs-you", "context": None,
+                 "question": {"eventId": "e2078", "text": "请主人验收 v0.13.3 修复"}},
+        "events": [
+            {"id": "e2076", "kind": "created", "data": {"text": "## 背景\n\n需要主人**拍板**后续处理方式。"}},
+            {"id": "e2077", "kind": "commented", "data": {"ask": {"questions": [
+                {"prompt": "", "options": [{"label": "   "}]},
+            ]}}},
+            {"id": "e2078", "kind": "asked", "data": {"ask": {
+                "version": 5,
+                "context": "### 验收背景\n修复已完成，请确认。\n@\"/Users/zone/Library/Application Support/orca/secret-attachment.png\"\n@\"/Users/zone/Downloads/report.pdf\"\n**下一步**按所选方案执行。",
+                "questions": [
+                    {"prompt": "验收是否通过？", "recommended": 0, "options": [
+                        {"label": "验收通过", "detail": "合并本次修复并进入打包"},
+                        {"label": "需调整", "detail": "打回小布继续修改，说明里写清要改的点"},
+                    ]},
+                    {"prompt": "是否立即发布？", "recommended": 1, "options": [
+                        "今天发布",
+                        {"text": "明天再发", "description": "等夜间回归跑完再发"},
+                    ]},
+                ],
+            }}},
+            {"id": "e2079", "kind": "commented", "data": {"text": "收到，等待主人拍板"}},
+        ],
+    })
+else:
+    out({"ok": True})
+"""
+
+
+def fake_real_orca(tmp_path, monkeypatch):
+    script = tmp_path / "fake_real_orca.py"
+    script.write_text(FAKE_REAL_ORCA, encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv("WANGPO_ORCA_BIN", str(script))
+    monkeypatch.delenv("WANGPO_FAKE_ORCA_LOG", raising=False)
+
+
+def test_real_orca_question_event_id_resolves_options_with_detail(tmp_path, monkeypatch):
+    seed(tmp_path)
+    fake_real_orca(tmp_path, monkeypatch)
+    response = loopback_client().get("/api/xiaobu/hub?region=all")
+    assert response.status_code == 200, response.text
+    data = response.json()
+
+    assert data["orca"]["connected"] is True
+    assert len(data["needs_you_items"]) == 1
+    item = data["needs_you_items"][0]
+    assert item["number"] == 2078
+    assert "error" not in item
+    assert item["version"] == 5
+    assert item["context"] == "### 验收背景\n修复已完成，请确认。\n**下一步**按所选方案执行。"
+    assert "/Users/" not in item["context"]
+    questions = item["questions"]
+    assert len(questions) == 2
+    assert [question["prompt"] for question in questions] == ["验收是否通过？", "是否立即发布？"]
+    assert [question["recommended"] for question in questions] == [0, 1]
+    assert questions[0]["options"] == [
+        {"label": "验收通过", "detail": "合并本次修复并进入打包"},
+        {"label": "需调整", "detail": "打回小布继续修改，说明里写清要改的点"},
+    ]
+    assert questions[1]["options"] == [
+        {"label": "今天发布"},
+        {"label": "明天再发", "detail": "等夜间回归跑完再发"},
+    ]
+    assert all(question["prompt"].strip() for question in questions)
+    assert all(option["label"].strip() for question in questions for option in question["options"])
+
+
+def test_question_summary_without_event_is_never_an_empty_prompt():
+    from app.api.xiaobu import _extract_ask, _normalize_questions
+
+    summary = {"item": {"number": 2078, "status": "needs_you",
+                        "question": {"eventId": "e404", "text": "仅摘要"}},
+               "events": [{"id": "e1", "data": {"text": "无问题事件"}}]}
+    assert _normalize_questions(summary["item"]["question"]) == []
+    assert _extract_ask(summary) == ([], "仅摘要", None)
+    assert _extract_ask({"item": {"question": None}, "events": []}) == ([], None, None)
+
 def test_decide_runs_comment_update_and_handoff(tmp_path, monkeypatch):
     seed(tmp_path)
     log = fake_orca(tmp_path, monkeypatch)
@@ -212,7 +318,7 @@ def test_message_send_then_sync_reply_once(tmp_path, monkeypatch):
     send_call = next(row for row in calls(log) if row["args"][:2] == ["orchestration", "send"])
     assert send_call["args"][send_call["args"].index("--chat") + 1] == "new"
     assert send_call["args"][send_call["args"].index("--to") + 1] == "bot:小布"
-    assert "[WangpoHub v0.13.2 桌面直连 | 视图: dispatch | 赛区: cn | 平台: xhs]" in send_call["body"]
+    assert "[WangpoHub v0.13.3 桌面直连 | 视图: dispatch | 赛区: cn | 平台: xhs]" in send_call["body"]
     assert "请检查今日双区排期" in send_call["body"]
     assert "orca orchestration reply --id" in send_call["body"]
 

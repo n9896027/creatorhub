@@ -27,9 +27,18 @@ const timeText = value => {
 const contextText = value => {
   if (!value) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "object") return value.summary || value.description || value.note || "";
-  return String(value);
+  if (typeof value === "object") value = value.summary || value.description || value.note || "";
+  return String(value)
+    .split("\n")
+    .map(line => line
+      .replace(/^\s{0,3}#{1,6}\s+(.*\S)\s*#*\s*$/, "$1")
+      .replace(/\*\*(.+?)\*\*/g, "$1"))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 };
+const ACTIVE_STATUS_TEXT = { in_progress: "执行中", waiting: "等待触发", planned: "已规划" };
+const activeStatusText = value => ACTIVE_STATUS_TEXT[String(value || "").toLowerCase().replace(/[-\s]+/g, "_")] || String(value || "");
 const choiceFor = question => {
   const options = question?.options || [];
   const recommended = question?.recommended;
@@ -40,6 +49,16 @@ const choiceFor = question => {
   if (typeof recommended === "string" && options.some(option => option.label === recommended)) return recommended;
   return options[0]?.label || "";
 };
+function DecisionContext({ value }) {
+  const text = contextText(value);
+  if (!text) return null;
+  if (text.length <= 120) return <p className="xb-context">{text}</p>;
+  return <>
+    <details className="xb-ctx-details"><summary>查看完整验收/背景说明</summary><div className="xb-context">{text}</div></details>
+    <p className="xb-context xb-context-preview">{text}</p>
+  </>;
+}
+
 const errorText = detail => Array.isArray(detail)
   ? detail.map(item => `${(item.loc || []).join(".")}: ${item.msg}`).join("；")
   : typeof detail === "string" ? detail : "";
@@ -410,20 +429,26 @@ export function AgentAssistant({ page }) {
             <div className="agent-section-head"><h3>小布待你拍板</h3><span className="agent-status-pill">{hubLoading && !hub ? "读取中…" : `${needsYou.length} 项`}</span></div>
             {!needsYou.length && <p className="xb-empty-line">{hubLoading && !hub ? "正在读取 Orca 事项…" : "当前无待你拍板的 Orca 事项"}</p>}
             {needsYou.map(item => <article className="xb-card xb-decision" key={item.number}>
-              <header><div><b>#{item.number} · {item.title}</b><small>状态：{item.status || "needs_you"}</small></div><span className="agent-status-pill">待拍板</span></header>
-              {contextText(item.context) && <p className="xb-context">{contextText(item.context)}</p>}
+              <div className="xb-card-head"><b>#{item.number} · {item.title}</b><span className="agent-status-pill">待拍板</span></div>
+              <DecisionContext value={item.context} />
               {item.error && <p className="agent-error" role="alert">{item.error}</p>}
-              {!(item.questions || []).length && <p className="xb-muted">该事项没有结构化问题，可打开 Orca 事项查看完整上下文。</p>}
               {(item.questions || []).map((question, index) => <div className="xb-question" key={`${item.number}-${index}`}>
                 <p>{question.prompt || "请选择处理方式"}</p>
                 {(question.options || []).length
-                  ? <div className="xb-options">{(question.options || []).map(option => <button type="button" key={option.label}
-                    className={choices[`${item.number}:${index}`] === option.label ? "xb-option is-selected" : "xb-option"}
-                    onClick={() => setChoices(previous => ({ ...previous, [`${item.number}:${index}`]: option.label }))}>{option.label}</button>)}</div>
+                  ? <div className="xb-options">{(question.options || []).map((option, optIndex) => {
+                    const selected = choices[`${item.number}:${index}`] === option.label;
+                    return <button type="button" key={`${item.number}-${index}-${optIndex}`}
+                    className={selected ? "xb-option is-selected" : "xb-option"} aria-pressed={selected}
+                    onClick={() => setChoices(previous => ({ ...previous, [`${item.number}:${index}`]: option.label }))}>
+                    <span className="xb-radio-dot" aria-hidden="true" />
+                    <span className="xb-opt-copy"><b className="xb-opt-label">{option.label}</b>
+                      {option.detail && <small className="xb-opt-detail">{option.detail}</small>}</span>
+                    {question.recommended === optIndex && <em className="xb-rec-tag">推荐</em>}
+                  </button>; })}</div>
                   : <input value={choices[`${item.number}:${index}`] || ""} maxLength={500} placeholder="填写你的选择或答复"
                     onChange={event => setChoices(previous => ({ ...previous, [`${item.number}:${index}`]: event.target.value }))} />}
               </div>)}
-              <label className="xb-note">补充说明（可选）<textarea rows={2} maxLength={1000} value={notes[item.number] || ""}
+              <label className="xb-note">{(item.questions || []).length ? "补充说明（可选）" : "填写你的拍板意见或补充说明"}<textarea rows={2} maxLength={1000} value={notes[item.number] || ""}
                 placeholder="小布会把这句话一并带到事项里"
                 onChange={event => setNotes(previous => ({ ...previous, [item.number]: event.target.value }))} /></label>
               {actionResult?.key === `decide:${item.number}` && <p className={actionResult.tone === "error" ? "agent-error" : "xb-result"} role="status">{actionResult.text}</p>}
@@ -431,7 +456,7 @@ export function AgentAssistant({ page }) {
                 onClick={() => decide(item)}>{actionBusy === `decide:${item.number}` ? "正在确认并通知小布…" : "确认拍板"}</button>
             </article>)}
             <details className="xb-details"><summary>进行中 / 等待中的小布任务（{activeItems.length}）</summary>
-              {activeItems.length ? <ul>{activeItems.map(item => <li key={item.number}><span>#{item.number} · {item.title}</span><small>{item.status}</small></li>)}</ul>
+              {activeItems.length ? <ul>{activeItems.map(item => <li key={item.number}><span>#{item.number} · {item.title}</span><small>{activeStatusText(item.status)}</small></li>)}</ul>
                 : <p className="xb-muted">当前没有进行中或等待中的小布任务。</p>}
             </details>
           </section>
@@ -453,14 +478,14 @@ export function AgentAssistant({ page }) {
             <div className="agent-section-head"><h3>L4 互动待审草稿</h3><span className="agent-status-pill">{drafts.length} 条</span></div>
             {!drafts.length && <p className="xb-empty-line">暂无待审互动草稿。</p>}
             {drafts.map(draft => <article className="xb-card xb-draft" key={`${draft.kind}-${draft.id}`}>
-              <header><span className="xb-pill">{regionText(draft.region)}</span><span className="xb-pill">{platformText(draft.platform)}</span><small>{draft.kind === "comment" ? "评论" : "私信"} #{draft.id}</small></header>
+              <div className="xb-card-head"><span className="xb-pill">{regionText(draft.region)}</span><span className="xb-pill">{platformText(draft.platform)}</span><small>{draft.kind === "comment" ? "评论" : "私信"} #{draft.id}</small></div>
               <p className="xb-inbound">{draft.inbound_text || draft.asset_title || "（无入站文本）"}</p>
               <blockquote>{draft.draft_reply || "（空草稿）"}</blockquote>
-              <footer>
+              <div className="xb-card-foot">
                 <button type="button" className="ghost" disabled={!!actionBusy} onClick={() => approveDraft(draft)}>{actionBusy === `approve:${draft.kind}:${draft.id}` ? "批准中…" : "批准"}</button>
                 <button type="button" className="ghost" disabled={!!actionBusy} onClick={() => rejectDraft(draft)}>{actionBusy === `reject:${draft.kind}:${draft.id}` ? "驳回中…" : "驳回"}</button>
                 <button type="button" className="ghost" disabled={!!actionBusy} onClick={() => rewriteDraft(draft)}><Icon name="automation" />交小布改写</button>
-              </footer>
+              </div>
             </article>)}
             {actionResult && actionResult.key.startsWith("approve:") && <p className={actionResult.tone === "error" ? "agent-error" : "xb-result"} role="status">{actionResult.text}</p>}
             {actionResult && actionResult.key.startsWith("reject:") && <p className={actionResult.tone === "error" ? "agent-error" : "xb-result"} role="status">{actionResult.text}</p>}

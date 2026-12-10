@@ -1802,23 +1802,73 @@ html[data-transparency="reduced"] .agent-picker-overlay {
   border:1px solid color-mix(in srgb,var(--line-soft) 80%,var(--glass-border));
   border-radius:12px;
 }
-.xb-card>header { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; flex-wrap:wrap; }
-.xb-card>header b { display:block; font-size:12.8px; font-weight:640; color:var(--fg-strong); line-height:1.5; overflow-wrap:anywhere; }
-.xb-card>header small { display:block; margin-top:2px; color:var(--mut); font-size:10.8px; }
-.xb-context { margin:0!important; max-height:110px; overflow-y:auto; white-space:pre-wrap; font-size:11.8px; color:var(--mut); line-height:1.62; overflow-wrap:anywhere; }
+.xb-card-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; flex-wrap:nowrap; }
+.xb-card-head b { display:block; min-width:0; font-size:12.8px; font-weight:640; color:var(--fg-strong); line-height:1.5; overflow-wrap:anywhere; }
+.xb-card-head small { display:block; margin-top:2px; color:var(--mut); font-size:10.8px; }
+.xb-card-head>.agent-status-pill { flex-shrink:0; }
+.xb-context { margin:0!important; white-space:pre-wrap; font-size:11.8px; color:var(--mut); line-height:1.62; overflow-wrap:anywhere; }
+.xb-context-preview {
+  display:-webkit-box;
+  -webkit-line-clamp:3;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.xb-ctx-details>summary { min-height:30px; font-size:11.5px; font-weight:560; color:var(--acc); }
+.xb-ctx-details[open]+.xb-context-preview { display:none; }
+.xb-ctx-details .xb-context { max-height:240px; overflow-y:auto; }
 .xb-question { display:grid; gap:6px; padding-top:7px; border-top:1px solid color-mix(in srgb,var(--line-soft) 78%,transparent); }
 .xb-question p { margin:0; font-size:12px; font-weight:560; color:var(--fg-strong); line-height:1.55; }
-.xb-options { display:flex; flex-wrap:wrap; gap:6px; }
+.xb-options { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
 .xb-option {
-  min-height:30px;
-  padding:5px 11px;
-  border-radius:999px;
+  width:100%;
+  min-width:0;
+  min-height:0;
+  display:flex;
+  align-items:flex-start;
+  justify-content:flex-start;
+  gap:8px;
+  padding:8px 11px;
+  border-radius:10px;
   border:1px solid var(--glass-border);
   background:var(--surface-card);
   color:var(--fg);
   font-size:11.8px;
   font-weight:520;
+  text-align:left;
   white-space:normal;
+  overflow-wrap:anywhere;
+  line-height:1.45;
+}
+.xb-radio-dot {
+  box-sizing:border-box;
+  width:14px;
+  height:14px;
+  margin-top:1.5px;
+  flex-shrink:0;
+  border-radius:50%;
+  border:1.5px solid color-mix(in srgb,var(--mut) 70%,var(--line));
+  background:var(--surface-card);
+}
+.xb-option.is-selected .xb-radio-dot {
+  border-color:var(--acc);
+  background:radial-gradient(circle,var(--acc) 0 38%,var(--surface-card) 42%);
+}
+.xb-opt-copy { display:grid; gap:2px; flex:1; min-width:0; }
+.xb-opt-label { font-weight:560; color:inherit; white-space:normal; overflow-wrap:anywhere; }
+.xb-option.is-selected .xb-opt-label { color:var(--acc); }
+.xb-opt-detail { display:block; color:var(--mut); font-size:11.2px; line-height:1.5; white-space:normal; overflow-wrap:anywhere; }
+.xb-rec-tag {
+  align-self:flex-start;
+  flex-shrink:0;
+  padding:1px 6px;
+  border-radius:999px;
+  font-style:normal;
+  font-size:10.2px;
+  font-weight:600;
+  line-height:1.5;
+  white-space:nowrap;
+  color:var(--acc);
+  background:var(--acc-soft);
 }
 .xb-option:hover { border-color:color-mix(in srgb,var(--acc) 30%,var(--line)); color:var(--fg-strong); }
 .xb-option.is-selected { color:var(--acc); background:var(--acc-soft); border-color:color-mix(in srgb,var(--acc) 32%,var(--glass-border)); font-weight:640; }
@@ -1875,8 +1925,8 @@ html[data-transparency="reduced"] .agent-picker-overlay {
   white-space:pre-wrap;
   overflow-wrap:anywhere;
 }
-.xb-draft footer { display:flex; flex-wrap:wrap; gap:6px; }
-.agent-workspace .xb-draft footer button.ghost { display:inline-flex; align-items:center; gap:4px; min-height:31px; padding:5px 11px; font-size:11.6px; }
+.xb-card-foot { display:flex; flex-wrap:wrap; gap:6px; }
+.agent-workspace .xb-card-foot button.ghost { display:inline-flex; align-items:center; gap:4px; min-height:31px; padding:5px 11px; font-size:11.6px; }
 .xb-split { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; }
 .xb-list-block { display:grid; gap:6px; min-width:0; align-content:start; }
 .xb-list-block h4 { margin:0; font-size:11.5px; font-weight:600; color:var(--mut); }
