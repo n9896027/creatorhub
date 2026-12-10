@@ -52,7 +52,7 @@ await writeFile("app/web/agent.css", GENERATED_CSS_BANNER + await readFile("fron
 // 5. Bundle React workbench & AI assistant islands
 const result = await build({
   entryPoints: ["frontend/workbench.jsx"], outfile: "app/web/workbench.js",
-  bundle: true, minify: true, format: "iife", target: BROWSER_TARGETS,
+  bundle: true, minify: true, format: "iife", target: BROWSER_TARGETS, charset: "utf8",
   define: { "process.env.NODE_ENV": '"production"' }, legalComments: "linked", metafile: true,
 });
 const packages = [...new Set(Object.keys(result.metafile.inputs).map(path => path.match(/node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1]).filter(Boolean))].sort();

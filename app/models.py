@@ -1364,6 +1364,20 @@ class WpSystemFlag(SQLModel, table=True):
     value: str
 
 
+class WpXiaobuMessage(SQLModel, table=True):
+    """WangpoHub 桌面端与小布直连的中转消息（本地留存，不含凭据）。"""
+    __tablename__ = "wp_xiaobu_message"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    role: str
+    content: str
+    orca_msg_id: Optional[str] = None
+    orca_chat_id: Optional[str] = None
+    status: str = "sent"
+    context_json: str = "{}"
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    replied_at: Optional[datetime] = None
+
+
 class WpReplyGuard(SQLModel, table=True):
     __tablename__ = "wp_reply_guard"
     account_id: int = Field(primary_key=True)

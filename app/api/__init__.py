@@ -47,6 +47,7 @@ from . import ops_inbox
 from . import analytics
 from . import rsi
 from . import l6_report
+from . import xiaobu
 
 
 async def _agent_create_collection(payload: dict, request: Request):
@@ -106,6 +107,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(analytics.router)
     app.include_router(rsi.router)
     app.include_router(l6_report.router)
+    app.include_router(xiaobu.router)
     app.include_router(
         create_agent_router(
             {
