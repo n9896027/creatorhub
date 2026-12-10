@@ -87,8 +87,13 @@ function RegionTag({ region }) {
 }
 
 function Platform({ id }) {
-  const meta = PF_MAP[id] || { short: id || "—", name: id || "未知平台", color: "var(--mut)" };
-  return <span className="ov14-pf" title={meta.name}><i style={{ background: meta.color }} aria-hidden="true" />{meta.short}</span>;
+  const meta = PF_MAP[id] || { short: id || "—", name: id || "未知平台", color: "#94A3B8" };
+  return (
+    <span className="ov14-pf" data-pf={id || "unknown"} style={{ "--pf-c": meta.color }} title={meta.name}>
+      <i aria-hidden="true" />
+      <span>{meta.short}</span>
+    </span>
+  );
 }
 
 function Card({ area, title, tag, more, onMore, children }) {

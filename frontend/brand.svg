@@ -1,2 +1,7 @@
-<!-- WangpoHub mark; keep separate from the Lucide search icon and replaceable UI icon set. -->
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/><circle cx="11" cy="11" r="2.5"/></svg>
+<!-- WangpoHub Obsidian Crown-W mark; geometry synced with desktop/installer_assets.py -->
+<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="12" cy="5.5" r="2.75" fill="#2DD4BF" fill-opacity="0.22" stroke="none"/>
+  <circle cx="12" cy="5.5" r="1.55" fill="#2DD4BF" stroke="none"/>
+  <circle cx="11.55" cy="5.05" r="0.55" fill="#ECFEFF" stroke="none"/>
+  <path d="M3.6 7.4 L7.7 18.8 L12 11.2 L16.3 18.8 L20.4 7.4" fill="none" stroke="#F59E0B" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

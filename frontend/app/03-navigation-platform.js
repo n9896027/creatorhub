@@ -292,7 +292,7 @@ function updatePageContext(name = CURRENT_TAB) {
   if ($("page-desc")) $("page-desc").textContent = effectiveDesc;
   const regionLabel = REGION_FILTER === "cn" ? "CN 中文赛区" : REGION_FILTER === "en" ? "EN 英文出海赛区" : "全平台矩阵";
   if ($("page-platform")) $("page-platform").textContent = showGlobalLabel ? regionLabel : pfName;
-  if ($("page-kicker")) $("page-kicker").textContent = showGlobalLabel ? `${regionLabel} · 赛区硬隔离` : (pfIsChannels(PLATFORM) ? "本账号工作台" : "单平台精细工作台");
+  if ($("page-kicker")) $("page-kicker").textContent = showGlobalLabel ? "CN / EN 赛区硬隔离" : (pfIsChannels(PLATFORM) ? "本账号工作台" : "单平台精细工作台");
   document.title = `${effectiveTitle} · ${showGlobalLabel ? "全平台" : (PF_NAME[PLATFORM] || "")} | WangpoHub`;
   globalThis.CreatorHubWorkbench?.navigate?.();
 }

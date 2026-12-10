@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.version import version as source_version
 from desktop.bundle_config import dependency_options, node_module_data
+from desktop.installer_assets import MACOS_ICON_MARGIN
 from desktop.release import version_key
 
 MACHO_MAGIC = {b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
@@ -83,7 +84,7 @@ def main():
     output = ROOT / "dist" / f"macos-{args.arch}"
     staging.mkdir(parents=True, exist_ok=True)
     prepare_output_directory(output)
-    brand_image(1024).save(staging / "WangpoHub.icns")
+    brand_image(1024, margin=MACOS_ICON_MARGIN).save(staging / "WangpoHub.icns")
     build_guide(staging / "desktop-guide")
     (staging / "desktop-version.txt").write_text(source_version(), encoding="utf-8")
     (staging / "build-runtime.json").write_text(json.dumps({

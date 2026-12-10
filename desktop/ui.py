@@ -8,17 +8,17 @@ from tkinter import ttk
 from desktop.installer_assets import render_brand_icon
 
 COLORS = {
-    "bg": "#f4f5f8", "surface": "#ffffff", "fg": "#2c313c",
-    "strong": "#14161c", "muted": "#525866", "line": "#dcdfe6",
-    "soft": "#eef0f5", "accent": "#A66332", "hover": "#875126",
-    "success": "#0d8a4e", "success_bg": "#eaf6f0",
-    "warning": "#b45309", "warning_bg": "#fef5e7",
+    "bg": "#f6f5f2", "surface": "#ffffff", "fg": "#2C313C",
+    "strong": "#14161C", "muted": "#525866", "line": "#D8DCE5",
+    "soft": "#EEF0F4", "accent": "#ab6317", "hover": "#8e5010",
+    "success": "#0D8A4E", "success_bg": "#EAF6F0",
+    "warning": "#ab6317", "warning_bg": "#FEF5E7",
 }
 
 
-def brand_image(size=64):
-    """Rasterize the WangpoHub prism-play brand mark for titlebar/tray/EXE icons."""
-    return render_brand_icon(size, dark=False)
+def brand_image(size=64, *, margin=None):
+    """Rasterize the WangpoHub Obsidian Crown-W mark for titlebar/tray/EXE/Dock icons."""
+    return render_brand_icon(size, dark=True, margin=margin)
 
 
 class Card(tk.Frame):
@@ -122,13 +122,10 @@ class LauncherView:
         header = ttk.Frame(page, style="Page.TFrame")
         header.grid(row=0, column=0, sticky="ew", pady=(0, 24))
         header.columnconfigure(1, weight=1)
-        mark = tk.Canvas(header, width=48, height=48, bg=COLORS["bg"], highlightthickness=0)
+        # Same Obsidian Crown-W render as the tray, taskbar and Dock icons.
+        self.header_mark = ImageTk.PhotoImage(brand_image(48), master=root)
+        mark = tk.Label(header, image=self.header_mark, bg=COLORS["bg"], bd=0, highlightthickness=0)
         mark.grid(row=0, column=0, rowspan=2, padx=(0, 14))
-        # Same magnifier mark as frontend/brand.svg, with Web brand accents.
-        mark.create_oval(5, 5, 35, 35, outline="#8AB8D0", width=3)
-        mark.create_oval(9, 5, 39, 35, outline=COLORS["accent"], width=3)
-        mark.create_oval(18, 15, 29, 26, outline=COLORS["accent"], width=2)
-        mark.create_line(34, 32, 44, 43, fill=COLORS["accent"], width=3)
         ttk.Label(header, text="WangpoHub", style="Title.TLabel").grid(row=0, column=1, sticky="w")
         ttk.Label(header, text="王婆中枢  /  你的统一桌面工作台", style="Subtitle.TLabel").grid(row=1, column=1, sticky="w")
         ttk.Label(header, text=f"桌面版 {version}", style="Idle.TLabel").grid(row=0, column=2, rowspan=2)
