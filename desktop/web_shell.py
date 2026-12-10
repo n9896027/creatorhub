@@ -2,9 +2,11 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import hmac
+import io
 import json
 import os
 import secrets
+import sys
 import threading
 import urllib.request
 import urllib.parse
@@ -112,6 +114,36 @@ class ShellHandler(BaseHTTPRequestHandler):
             self.json(500, {"error": "操作未完成，请检查本机权限或稍后重试。"})
 
 
+def apply_macos_dock_icon(image=None) -> bool:
+    """Sync the live macOS Dock / App Switcher icon via AppKit to bypass icon cache."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        import AppKit
+        from desktop.installer_assets import MACOS_ICON_MARGIN
+        from desktop.ui import brand_image
+
+        icon_image = image if image is not None else brand_image(512, margin=MACOS_ICON_MARGIN)
+        buffer = io.BytesIO()
+        icon_image.save(buffer, format="PNG")
+        png_bytes = buffer.getvalue()
+        if not png_bytes:
+            return False
+        ns_data = AppKit.NSData.dataWithBytes_length_(png_bytes, len(png_bytes))
+        if ns_data is None:
+            return False
+        ns_image = AppKit.NSImage.alloc().initWithData_(ns_data)
+        if ns_image is None:
+            return False
+        app = AppKit.NSApplication.sharedApplication()
+        if app is None:
+            return False
+        app.setApplicationIconImage_(ns_image)
+        return True
+    except Exception:
+        return False
+
+
 def run_desktop(home, *, autostart=False, install_browser=True):
     import webview
     import pystray
@@ -120,6 +152,7 @@ def run_desktop(home, *, autostart=False, install_browser=True):
     controller = Controller(home, install_browser=install_browser)
     server = ShellServer(controller)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    apply_macos_dock_icon()
     window = webview.create_window("WangpoHub", server.origin, width=1440, height=900,
                                   min_size=(960, 640), background_color="#f4f5f8", text_select=True)
     tray = None
@@ -181,6 +214,7 @@ def run_desktop(home, *, autostart=False, install_browser=True):
         if initial_loaded.is_set():
             return
         initial_loaded.set()
+        apply_macos_dock_icon()
         if autostart:
             controller.start()
         controller.updates.start_monitor()

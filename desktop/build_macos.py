@@ -61,6 +61,44 @@ def prepare_output_directory(output):
     (output.parent / ".metadata_never_index").write_bytes(b"")
 
 
+def versioned_icon_filename(app_version: str) -> str:
+    """Return a versioned .icns filename to bust macOS LaunchServices icon cache."""
+    return f"WangpoHub-{app_version}.icns"
+
+
+def apply_bundle_metadata(bundle: Path, app_version: str, icon_source: Path | None = None) -> dict:
+    """Write versioned CFBundleIconFile metadata and keep legacy WangpoHub.icns in sync."""
+    icon_file = versioned_icon_filename(app_version)
+    resources_dir = bundle / "Contents" / "Resources"
+    resources_dir.mkdir(parents=True, exist_ok=True)
+    versioned_dest = resources_dir / icon_file
+    legacy_dest = resources_dir / "WangpoHub.icns"
+    if icon_source is not None and Path(icon_source).is_file():
+        src = Path(icon_source)
+        if src.resolve() != versioned_dest.resolve():
+            shutil.copy2(src, versioned_dest)
+        shutil.copy2(versioned_dest, legacy_dest)
+    elif versioned_dest.is_file():
+        shutil.copy2(versioned_dest, legacy_dest)
+
+    plist_path = bundle / "Contents" / "Info.plist"
+    with plist_path.open("rb") as stream:
+        info = plistlib.load(stream)
+    info.update(
+        CFBundleName="WangpoHub",
+        CFBundleDisplayName="WangpoHub",
+        CFBundleExecutable="WangpoHub",
+        CFBundleIconFile=icon_file,
+        CFBundleShortVersionString=app_version,
+        CFBundleVersion=app_version,
+        NSHighResolutionCapable=True,
+        LSMinimumSystemVersion="13.0",
+    )
+    with plist_path.open("wb") as stream:
+        plistlib.dump(info, stream)
+    return info
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", default=source_version())
@@ -84,7 +122,9 @@ def main():
     output = ROOT / "dist" / f"macos-{args.arch}"
     staging.mkdir(parents=True, exist_ok=True)
     prepare_output_directory(output)
-    brand_image(1024, margin=MACOS_ICON_MARGIN).save(staging / "WangpoHub.icns")
+    icon_file = versioned_icon_filename(args.version)
+    icon_path = staging / icon_file
+    brand_image(1024, margin=MACOS_ICON_MARGIN).save(icon_path)
     build_guide(staging / "desktop-guide")
     (staging / "desktop-version.txt").write_text(source_version(), encoding="utf-8")
     (staging / "build-runtime.json").write_text(json.dumps({
@@ -92,7 +132,7 @@ def main():
         "pyinstaller": package_version("pyinstaller"), "update_protocol": 1,
     }, sort_keys=True), encoding="utf-8")
     command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onedir", "--windowed",
-               "--name", "WangpoHub", "--icon", str(staging / "WangpoHub.icns"),
+               "--name", "WangpoHub", "--icon", str(icon_path),
                "--distpath", str(output), "--workpath", str(staging / "work"), "--specpath", str(staging),
                "--paths", str(ROOT), "--target-arch", args.arch,
                "--osx-bundle-identifier", "io.github.wangpohub.desktop"]
@@ -105,15 +145,7 @@ def main():
     command += [str(ROOT / "desktop/launcher.py")]
     subprocess.run(command, cwd=ROOT, check=True)
     bundle = output / "WangpoHub.app"
-    plist_path = bundle / "Contents/Info.plist"
-    with plist_path.open("rb") as stream:
-        info = plistlib.load(stream)
-    info.update(CFBundleName="WangpoHub", CFBundleDisplayName="WangpoHub",
-                CFBundleExecutable="WangpoHub", CFBundleShortVersionString=args.version,
-                CFBundleVersion=args.version, NSHighResolutionCapable=True,
-                LSMinimumSystemVersion="13.0")
-    with plist_path.open("wb") as stream:
-        plistlib.dump(info, stream)
+    apply_bundle_metadata(bundle, args.version, icon_source=icon_path)
     sign_bundle(bundle, args.identity or "-")
     if args.app_only:
         print(f"Built: {bundle}")

@@ -333,9 +333,9 @@ def update_health_check() -> int:
                 transcripts as api_transcripts,
             )
             from desktop.controller import Controller
-            from desktop.installer_assets import render_brand_icon
+            from desktop.installer_assets import MELON_CENTER, render_brand_icon
             from desktop.update_network import build_ssl_context
-            from desktop.web_shell import SHELL_ASSET_TYPES, ShellServer
+            from desktop.web_shell import SHELL_ASSET_TYPES, ShellServer, apply_macos_dock_icon
             import certifi
             import httpx
             import socksio
@@ -366,10 +366,10 @@ def update_health_check() -> int:
             assert remix_config.all_recipes and remix_schema.RemixPatch and remix_probe.select_video_encoder and remix_probe.detect_ffmpeg_filters and remix_probe.ffmpeg_supports_filter and remix_overlay.render_frame_chrome_png and remix_overlay.render_subtitle_overlay_concat and remix_subtitle.export_spec_to_srt and remix_subtitle.build_subtitle_cue_items and remix_tts.enroll_custom_voice_sample and remix_tts.delete_cloud_custom_voice and remix_director.generate_spec_with_director and remix_replicate.generate_replication_plan and remix_toolkit.analyze_highlight_chapters and remix_pipeline.enqueue_render_job
             assert remix_compilers.FFmpegVideoCompiler and remix_compilers.JianyingDraftCompiler and remix_compilers.CarouselCompiler and remix_compilers.MatrixVariantCompiler
             assert agent_tools.list_media_transcripts and agent_tools.get_media_transcript and "list_media_transcripts" in agent_mcp_server.ALLOWED_TOOLS
-            assert websockets.asyncio.client and Controller and ShellServer and SHELL_ASSET_TYPES.get("app.css") and webview
+            assert websockets.asyncio.client and Controller and ShellServer and SHELL_ASSET_TYPES.get("app.css") and apply_macos_dock_icon and webview
             assert httpx and socksio and Path(certifi.where()).is_file() and build_ssl_context().cert_store_stats().get("x509_ca", 0) > 0
             assert yt_dlp and yt_dlp_ejs_solver.core() and yt_dlp_ejs_solver.lib()
-            assert render_brand_icon(32).size == (32, 32)
+            assert MELON_CENTER == (11.8, 8.7) and render_brand_icon(32).size == (32, 32)
             for web_asset in ("index.html", "app.js", "engine-settings.js", "workbench.js", "workbench.css", "agent.css"):
                 assert (WEB_DIR / web_asset).is_file(), web_asset
             assert (channels_js / "finder_proxy_bridge.js").is_file()
@@ -455,7 +455,9 @@ class Launcher:
         self.lock = InstanceLock(home)
         self.root = tk.Tk()
         from desktop.ui import LauncherView
+        from desktop.web_shell import apply_macos_dock_icon
         self.view = LauncherView(self, version())
+        apply_macos_dock_icon()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(100, self.poll)
 

@@ -139,9 +139,11 @@ def test_native_shell_autostart_tray_and_external_browser(monkeypatch, tmp_path)
             pass
 
     opened = []
+    dock_sync_calls = []
     monkeypatch.setitem(sys.modules, "webview", fake_webview)
     monkeypatch.setitem(sys.modules, "pystray", types.SimpleNamespace(Icon=icon, Menu=FakeMenu, MenuItem=FakeMenuItem))
     monkeypatch.setattr("desktop.ui.brand_image", lambda: object())
+    monkeypatch.setattr(web_shell, "apply_macos_dock_icon", lambda image=None: dock_sync_calls.append(image) or True)
     monkeypatch.setattr(web_shell, "Controller", lambda home, install_browser: controller)
     monkeypatch.setattr(web_shell, "ShellServer", FakeShellServer)
     monkeypatch.setattr(web_shell, "InstanceLock", FakeLock)
@@ -176,6 +178,7 @@ def test_native_shell_autostart_tray_and_external_browser(monkeypatch, tmp_path)
     assert fake_webview.options["height"] == 900
     assert fake_webview.options["min_size"] == (960, 640)
     assert fake_webview.window.urls == [TEST_URL, SHELL_ORIGIN, TEST_URL, SHELL_ORIGIN]
+    assert len(dock_sync_calls) == 2
     assert opened == [TEST_URL]
     assert controller.phase == "stopped"
     assert controller.process is None

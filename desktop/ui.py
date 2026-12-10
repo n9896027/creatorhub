@@ -17,7 +17,7 @@ COLORS = {
 
 
 def brand_image(size=64, *, margin=None):
-    """Rasterize the WangpoHub Obsidian Crown-W mark for titlebar/tray/EXE/Dock icons."""
+    """Rasterize the WangpoHub watermelon slice mark for titlebar/tray/EXE/Dock icons."""
     return render_brand_icon(size, dark=True, margin=margin)
 
 
@@ -122,7 +122,7 @@ class LauncherView:
         header = ttk.Frame(page, style="Page.TFrame")
         header.grid(row=0, column=0, sticky="ew", pady=(0, 24))
         header.columnconfigure(1, weight=1)
-        # Same Obsidian Crown-W render as the tray, taskbar and Dock icons.
+        # Same watermelon slice render as the tray, taskbar and Dock icons.
         self.header_mark = ImageTk.PhotoImage(brand_image(48), master=root)
         mark = tk.Label(header, image=self.header_mark, bg=COLORS["bg"], bd=0, highlightthickness=0)
         mark.grid(row=0, column=0, rowspan=2, padx=(0, 14))
