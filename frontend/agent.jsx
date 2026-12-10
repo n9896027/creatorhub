@@ -33,7 +33,10 @@ const contextText = value => {
 const choiceFor = question => {
   const options = question?.options || [];
   const recommended = question?.recommended;
-  if (typeof recommended === "number" && options[recommended]) return options[recommended].label;
+  if (typeof recommended === "number") {
+    if (options[recommended]) return options[recommended].label;
+    if (recommended >= 1 && options[recommended - 1]) return options[recommended - 1].label;
+  }
   if (typeof recommended === "string" && options.some(option => option.label === recommended)) return recommended;
   return options[0]?.label || "";
 };

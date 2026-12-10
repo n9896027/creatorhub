@@ -1806,7 +1806,7 @@ html[data-transparency="reduced"] .agent-picker-overlay {
 .xb-card>header { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; flex-wrap:wrap; }
 .xb-card>header b { display:block; font-size:12.8px; font-weight:640; color:var(--fg-strong); line-height:1.5; overflow-wrap:anywhere; }
 .xb-card>header small { display:block; margin-top:2px; color:var(--mut); font-size:10.8px; }
-.xb-context { margin:0!important; font-size:11.8px; color:var(--mut); line-height:1.62; overflow-wrap:anywhere; }
+.xb-context { margin:0!important; max-height:110px; overflow-y:auto; white-space:pre-wrap; font-size:11.8px; color:var(--mut); line-height:1.62; overflow-wrap:anywhere; }
 .xb-question { display:grid; gap:6px; padding-top:7px; border-top:1px solid color-mix(in srgb,var(--line-soft) 78%,transparent); }
 .xb-question p { margin:0; font-size:12px; font-weight:560; color:var(--fg-strong); line-height:1.55; }
 .xb-options { display:flex; flex-wrap:wrap; gap:6px; }

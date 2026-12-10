@@ -266,3 +266,131 @@ def test_non_loopback_is_rejected(tmp_path):
     seed(tmp_path)
     response = TestClient(app).get("/api/xiaobu/hub")
     assert response.status_code == 403
+
+
+FAKE_RPC_ORCA = r'''#!/usr/bin/env python3
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+entry = {"args": args}
+for flag, field in (("--text-file", "text"), ("--body-file", "body")):
+    if flag in args:
+        with open(args[args.index(flag) + 1], encoding="utf-8") as handle:
+            entry[field] = handle.read()
+log = os.environ.get("WANGPO_FAKE_ORCA_LOG")
+if log:
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def out(data, code=0):
+    print(json.dumps(data, ensure_ascii=False))
+    sys.exit(code)
+
+
+if args[:3] == ["bot", "item", "list"]:
+    out({"id": "rpc-list-1", "ok": True, "result": {
+        "botId": "bot-xb", "botName": "小布",
+        "items": [{"number": 185, "title": "升级 WangpoHub", "status": "needs_you", "version": 9}],
+    }, "_meta": {"runtimeId": "rt1"}})
+elif args[:3] == ["bot", "item", "show"]:
+    out({"id": "rpc-show-1", "ok": True, "result": {
+        "item": {"number": 185, "title": "升级 WangpoHub", "status": "needs_you",
+                 "question": None, "version": 9},
+        "events": [{"kind": "commented", "data": {
+            "text": "真实长文回执上下文",
+            "questions": [{
+                "prompt": "验收是否通过？",
+                "options": [{"label": "验收通过"}, {"label": "需调整"}],
+                "recommended": 0,
+            }],
+        }}],
+    }, "_meta": {"runtimeId": "rt1"}})
+elif args[:3] == ["bot", "item", "comment"]:
+    out({"id": "rpc-err-1", "ok": False, "error": {
+        "code": "invalid_argument",
+        "message": "Only a bot writes items, from one of its own chats. Run this from the bot's chat.",
+    }, "_meta": {"runtimeId": "rt1"}}, code=1)
+elif args[:2] == ["orchestration", "send"]:
+    out({"id": "rpc-send-999", "ok": True, "result": {
+        "messageId": "msg_real_1", "chatId": "chat_real_1",
+    }, "_meta": {"runtimeId": "rt1"}})
+elif args[:2] == ["orchestration", "inbox"]:
+    out({"id": "rpc-inbox-1", "ok": True, "result": {
+        "messages": [{
+            "id": "msg_reply_real", "to_handle": "wangpohub-desktop",
+            "body": "实机信箱已收到", "chatId": "chat_real_1",
+        }],
+    }, "_meta": {"runtimeId": "rt1"}})
+elif args[:2] == ["bot", "chats"]:
+    out({"id": "rpc-chats-1", "ok": True, "result": {
+        "chats": [{"id": "chat_real_1", "title": "WangpoHub 桌面直连"}],
+    }, "_meta": {"runtimeId": "rt1"}})
+else:
+    out({"id": "rpc-other", "ok": True, "result": {}, "_meta": {"runtimeId": "rt1"}})
+'''
+
+
+def fake_rpc_orca(tmp_path, monkeypatch):
+    script = tmp_path / "fake_rpc_orca.py"
+    script.write_text(FAKE_RPC_ORCA, encoding="utf-8")
+    script.chmod(0o755)
+    log = tmp_path / "orca_rpc_calls.jsonl"
+    monkeypatch.setenv("WANGPO_ORCA_BIN", str(script))
+    monkeypatch.setenv("WANGPO_FAKE_ORCA_LOG", str(log))
+    return log
+
+
+def test_hub_and_send_unwrap_real_orca_json_rpc_envelope(tmp_path, monkeypatch):
+    seed(tmp_path, active_chat=False)
+    log = fake_rpc_orca(tmp_path, monkeypatch)
+    client = loopback_client()
+
+    hub = client.get("/api/xiaobu/hub?region=all")
+    assert hub.status_code == 200, hub.text
+    hub_data = hub.json()
+    assert hub_data["orca"]["connected"] is True
+    assert len(hub_data["needs_you_items"]) == 1
+    item = hub_data["needs_you_items"][0]
+    assert item["number"] == 185
+    assert item["version"] == 9
+    assert item["context"] == "真实长文回执上下文"
+    assert item["questions"][0]["prompt"] == "验收是否通过？"
+    assert [opt["label"] for opt in item["questions"][0]["options"]] == ["验收通过", "需调整"]
+
+    sent = client.post("/api/xiaobu/messages", json={"text": "检查 RPC 信封"})
+    assert sent.status_code == 200, sent.text
+    sent_payload = sent.json()
+    assert sent_payload["active_chat_id"] == "chat_real_1"
+    assert sent_payload["messages"][-1]["orca_msg_id"] == "msg_real_1"
+
+    synced = client.get("/api/xiaobu/messages?limit=40")
+    assert synced.status_code == 200, synced.text
+    assert [row["content"] for row in synced.json()["messages"]] == ["检查 RPC 信封", "实机信箱已收到"]
+
+    inbox_call = next(row for row in calls(log) if row["args"][:2] == ["orchestration", "inbox"])
+    assert inbox_call["args"] == ["orchestration", "inbox", "--terminal", "wangpohub-desktop", "--limit", "50", "--full", "--json"]
+
+
+def test_decide_falls_back_to_handoff_outside_bot_chat(tmp_path, monkeypatch):
+    seed(tmp_path)
+    log = fake_rpc_orca(tmp_path, monkeypatch)
+    response = loopback_client().post("/api/xiaobu/items/185/decide", json={
+        "answers": [{"prompt": "验收是否通过？", "choice": "验收通过"}],
+        "note": "直接推进",
+        "expected_version": 9,
+    })
+    assert response.status_code == 200, response.text
+    assert response.json() == {"ok": True, "item_number": 185}
+
+    logged = calls(log)
+    assert any(row["args"][:3] == ["bot", "item", "comment"] for row in logged)
+    assert not any(row["args"][:3] == ["bot", "item", "set"] for row in logged)
+    handoff = next(row for row in logged if row["args"][:2] == ["orchestration", "send"])
+    assert handoff["args"][handoff["args"].index("--type") + 1] == "handoff"
+    assert handoff["args"][handoff["args"].index("--item") + 1] == "185"
+    assert "验收是否通过？ → 验收通过" in handoff["body"]
+    assert "补充说明：直接推进" in handoff["body"]
+    assert "expected_version）：9" in handoff["body"]

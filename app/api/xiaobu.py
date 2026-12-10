@@ -105,9 +105,24 @@ def _run_orca(args: list[str], timeout: float = 15.0) -> dict:
                 "stdout": "", "stderr": ""}
     stdout = completed.stdout or ""
     stderr = completed.stderr or ""
-    data = _parse_json(stdout)
-    if completed.returncode != 0:
-        message = (stderr or stdout or f"Orca CLI 退出码 {completed.returncode}").strip()
+    raw_data = _parse_json(stdout)
+    if raw_data is None and stderr:
+        raw_data = _parse_json(stderr)
+    data = raw_data
+    rpc_failed = False
+    rpc_error = ""
+    if isinstance(raw_data, dict):
+        if raw_data.get("ok") is False:
+            rpc_failed = True
+            raw_err = raw_data.get("error")
+            if isinstance(raw_err, dict):
+                rpc_error = str(raw_err.get("message") or "").strip()
+            elif isinstance(raw_err, str):
+                rpc_error = raw_err.strip()
+        if "result" in raw_data and ("ok" in raw_data or "_meta" in raw_data):
+            data = raw_data["result"]
+    if completed.returncode != 0 or rpc_failed:
+        message = (rpc_error or stderr or stdout or f"Orca CLI 退出码 {completed.returncode}").strip()
         return {"ok": False, "error": message[:2000], "returncode": completed.returncode,
                 "stdout": stdout, "stderr": stderr, "data": data}
     return {"ok": True, "error": None, "returncode": 0,
@@ -218,7 +233,7 @@ def _extract_ask(payload) -> tuple[list[dict], object, object]:
     if not isinstance(payload, dict):
         return [], None, None
     item = payload.get("item") if isinstance(payload.get("item"), dict) else payload
-    questions = _normalize_questions(item.get("question"))
+    questions = _normalize_questions(item.get("question") or item.get("questions"))
     context = item.get("context", payload.get("context"))
     version = item.get("version", payload.get("version"))
     if not questions:
@@ -226,11 +241,22 @@ def _extract_ask(payload) -> tuple[list[dict], object, object]:
             if not isinstance(event, dict):
                 continue
             data = event.get("data")
-            ask = data.get("ask") if isinstance(data, dict) else None
+            if not isinstance(data, dict):
+                continue
+            ask = data.get("ask")
             if isinstance(ask, dict) and ask.get("questions"):
                 questions = _normalize_questions(ask.get("questions"))
-                context = ask.get("context", context)
-                version = ask.get("version", version)
+                if context in (None, ""):
+                    context = ask.get("context", data.get("text"))
+                if version is None:
+                    version = ask.get("version")
+                break
+            if data.get("questions"):
+                questions = _normalize_questions(data.get("questions"))
+                if context in (None, ""):
+                    context = data.get("context") or data.get("text")
+                if version is None:
+                    version = data.get("version")
                 break
     return questions, context, version
 
@@ -379,6 +405,26 @@ def decide_item(item_number: int, body: DecideIn, request: Request):
     with _text_file(text) as path:
         comment = _run_orca(["bot", "item", "comment", str(item_number), "--text-file", path, "--json"])
         if not comment["ok"]:
+            if _bot_chat_only_error(comment):
+                handoff_lines = [
+                    f"主人已在 WangpoHub v{app_version()} 桌面决策中心拍板 Item #{item_number}：",
+                    text,
+                ]
+                if body.expected_version is not None:
+                    handoff_lines.append(f"期望事项版本（expected_version）：{body.expected_version}")
+                handoff_lines.append(
+                    "（本请求由独立桌面进程发起，无权直接写 bot item；请小布核对版本后将拍板内容写入该 Item 评论并推进状态）"
+                )
+                with _text_file("\n\n".join(handoff_lines)) as handoff_path:
+                    sent = _run_orca([
+                        "orchestration", "send", "--from", "wangpohub-desktop", "--to", "bot:小布",
+                        "--item", str(item_number), "--type", "handoff",
+                        "--subject", f"主人已在 WangpoHub 拍板 Item #{item_number}",
+                        "--body-file", handoff_path, "--json",
+                    ])
+                if not sent["ok"]:
+                    raise HTTPException(502, f"通知小布失败：{sent['error']}")
+                return {"ok": True, "item_number": item_number}
             raise HTTPException(502, f"写入拍板评论失败：{comment['error']}")
         args = ["bot", "item", "set", str(item_number)]
         if body.expected_version is not None:
@@ -399,6 +445,11 @@ def decide_item(item_number: int, body: DecideIn, request: Request):
         if not sent["ok"]:
             raise HTTPException(502, f"通知小布失败：{sent['error']}")
     return {"ok": True, "item_number": item_number}
+
+
+def _bot_chat_only_error(result: dict) -> bool:
+    text = f"{result.get('error') or ''}\n{result.get('stdout') or ''}\n{result.get('stderr') or ''}".lower()
+    return "only a bot writes items" in text or "run this from the bot's chat" in text
 
 
 def _version_conflict(result: dict) -> bool:
@@ -429,7 +480,7 @@ def _sync_orca_replies(session) -> None:
     ).first()
     if pending is None:
         return
-    result = _run_orca(["orchestration", "inbox", "--limit", "50", "--full", "--json"])
+    result = _run_orca(["orchestration", "inbox", "--terminal", "wangpohub-desktop", "--limit", "50", "--full", "--json"])
     if not result["ok"]:
         return
     data = result.get("data")
