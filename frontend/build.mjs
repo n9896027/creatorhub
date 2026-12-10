@@ -8,6 +8,8 @@ const GENERATED_CSS_BANNER = "/* AUTO-GENERATED FROM frontend/agent.css BY npm r
 const GENERATED_JS_BANNER = "/* AUTO-GENERATED FROM frontend/app/*.js BY npm run build:ui — EDIT SOURCE MODULES IN frontend/app/ */\n";
 
 // 1. Assemble and validate frontend/styles/base.css + frontend/html/*.html -> app/web/index.html
+const desktopVersion = (await readFile("desktop-version.txt", "utf8")).trim();
+if (!/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(desktopVersion)) throw new Error("Invalid desktop-version.txt");
 const baseCss = await readFile("frontend/styles/base.css", "utf8");
 await transform(baseCss, { loader: "css", target: BROWSER_TARGETS, sourcefile: "frontend/styles/base.css" });
 const htmlPartNames = (await readdir("frontend/html"))
@@ -17,7 +19,7 @@ const htmlParts = [];
 for (const name of htmlPartNames) {
   htmlParts.push(await readFile(`frontend/html/${name}`, "utf8"));
 }
-const joinedHtml = htmlParts.join("");
+const joinedHtml = htmlParts.join("").replaceAll("__WANGPO_VERSION__", desktopVersion);
 const cssPlaceholder = /\/\* __BASE_CSS__ \*\/\r?\n/;
 if (!cssPlaceholder.test(joinedHtml)) {
   throw new Error("Missing /* __BASE_CSS__ */ placeholder in frontend/html/01-shell-header.html");

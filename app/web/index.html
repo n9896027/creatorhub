@@ -70,6 +70,12 @@
   .brand-mark svg { width:19px; height:19px; }
   .brand-copy { min-width:0; display:grid; gap:1px; }
   header h1 { font-size:16px; font-weight:650; margin:0; letter-spacing:.2px; color:var(--fg-strong); }
+  header .version-badge {
+    display:inline-flex; align-items:center; flex:0 0 auto; margin-left:7px; padding:3px 6px;
+    border:1px solid var(--surface-quiet-border); border-radius:999px; background:var(--surface-quiet-fill);
+    color:var(--mut); font-size:10px; font-weight:600; line-height:1; letter-spacing:0;
+    font-variant-numeric:tabular-nums; white-space:nowrap; vertical-align:middle;
+  }
   .brand-sub { color:var(--mut-2); font-size:10.5px; line-height:1.2; letter-spacing:.15px; white-space:nowrap; }
   .badge-lite { font-size:10px; font-weight:600; color:var(--acc); background:var(--acc-soft); padding:2px 7px; border-radius:6px; vertical-align:middle; margin-left:6px; letter-spacing:.5px; }
   .spacer { flex:1; }
@@ -11992,7 +11998,7 @@
     <div class="brand">
       <span class="brand-mark" aria-hidden="true"><svg><use href="#i-brand"/></svg></span>
       <div class="brand-copy">
-        <h1>WangpoHub<span class="badge-lite">王婆中枢</span></h1>
+        <h1>WangpoHub<span class="version-badge" id="app-version" aria-label="当前版本 v0.13.1" title="WangpoHub 桌面版 v0.13.1 · 版本号与 desktop-version.txt 同源">v0.13.1</span><span class="badge-lite">王婆中枢</span></h1>
         <span class="brand-sub">统一桌面中枢</span>
       </div>
     </div>

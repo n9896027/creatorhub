@@ -33,4 +33,5 @@ async def index():
 
 @router.get("/health")
 async def health():
-    return {"status": "ok"}
+    from app.version import version
+    return {"status": "ok", "version": version()}

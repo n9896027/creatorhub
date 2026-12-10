@@ -109,6 +109,24 @@ function apiFetch(path, options) {
   return fetch(path, { ...options, credentials: "same-origin" });
 }
 
+function renderAppVersion(value) {
+  const version = String(value || "").trim();
+  const badge = $("app-version");
+  if (!badge || !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(version)) return false;
+  badge.textContent = `v${version}`;
+  badge.title = `WangpoHub 桌面版 v${version} · 版本号与 desktop-version.txt 同源`;
+  badge.setAttribute("aria-label", `当前版本 v${version}`);
+  return true;
+}
+async function syncAppVersion() {
+  try {
+    const response = await apiFetch("/health");
+    if (!response.ok) return false;
+    const data = await response.json();
+    return renderAppVersion(data.version);
+  } catch (_) { return false; }
+}
+
 // 支持真实上传字节进度、速率与取消的 FormData 上传封装（替代无进度的 fetch 上传）。
 function apiUploadWithProgress(path, formData, { onProgress = null, signal = null } = {}) {
   return new Promise((resolve, reject) => {

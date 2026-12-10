@@ -18,6 +18,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from app.version import version as source_version
 from desktop.bundle_config import dependency_options, node_module_data
 from desktop.release import version_key
 
@@ -61,13 +62,15 @@ def prepare_output_directory(output):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", required=True)
+    parser.add_argument("--version", default=source_version())
     parser.add_argument("--arch", required=True, choices=("arm64", "x86_64"))
     parser.add_argument("--identity", default=os.environ.get("MACOS_SIGNING_IDENTITY", ""))
     parser.add_argument("--notary-profile", default="")
     parser.add_argument("--app-only", action="store_true")
     args = parser.parse_args()
     version_key(args.version)
+    if args.version != source_version():
+        raise SystemExit("--version must match desktop-version.txt")
     if args.app_only and args.notary_profile:
         raise SystemExit("--app-only cannot be combined with --notary-profile")
     if sys.platform != "darwin" or platform.machine().lower() != args.arch:
@@ -82,7 +85,7 @@ def main():
     prepare_output_directory(output)
     brand_image(1024).save(staging / "WangpoHub.icns")
     build_guide(staging / "desktop-guide")
-    (staging / "desktop-version.txt").write_text(args.version, encoding="utf-8")
+    (staging / "desktop-version.txt").write_text(source_version(), encoding="utf-8")
     (staging / "build-runtime.json").write_text(json.dumps({
         "python": platform.python_version(), "architecture": args.arch,
         "pyinstaller": package_version("pyinstaller"), "update_protocol": 1,

@@ -11,6 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from app.version import version as source_version
 from desktop.update_manifest import (changes, delta_name, hash_file, inventory,
     manifest_name, parse_manifest, validate_manifest, version_tuple)
 
@@ -18,6 +19,8 @@ from desktop.update_manifest import (changes, delta_name, hash_file, inventory,
 def build_update(app_dir, output_dir, version, base=None):
     app_dir, output_dir = Path(app_dir).resolve(), Path(output_dir).resolve()
     version_tuple(version)
+    if version != source_version():
+        raise ValueError("Release version must match desktop-version.txt")
     if (app_dir / "_internal/desktop-version.txt").read_text(encoding="utf-8").strip() != version:
         raise ValueError("Bundle version does not match release")
     if output_dir.is_relative_to(app_dir):
@@ -65,7 +68,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app-dir", default="dist/windows/CreatorHub")
     parser.add_argument("--output-dir", default="dist/installer")
-    parser.add_argument("--version", default="0.2.0")
+    parser.add_argument("--version", default=source_version())
     parser.add_argument("--base-manifest")
     args = parser.parse_args()
     base = args.base_manifest if args.base_manifest and Path(args.base_manifest).is_file() else None

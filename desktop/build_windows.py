@@ -9,6 +9,7 @@ from importlib.metadata import version as package_version
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from app.version import version as source_version
 from preview.build_preview import build_guide
 from desktop.bundle_config import dependency_options, node_module_data
 from desktop.installer_assets import write_installer_assets
@@ -16,7 +17,7 @@ from desktop.installer_assets import write_installer_assets
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", default="0.2.0")
+    parser.add_argument("--version", default=source_version())
     parser.add_argument("--dist-dir", default="dist/windows", help="Repository-local output directory")
     args = parser.parse_args()
     if sys.platform != "win32":
@@ -24,6 +25,8 @@ def main():
     import re
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:\.\d+)?", args.version):
         raise SystemExit("Version must be numeric: 1.2.3 or 1.2.3.4")
+    if args.version != source_version():
+        raise SystemExit("--version must match desktop-version.txt")
     staging = ROOT / "build" / "windows"
     staging.mkdir(parents=True, exist_ok=True)
     dist_root = (ROOT / args.dist_dir).resolve()
@@ -32,7 +35,8 @@ def main():
         raise SystemExit("Build output must remain inside the repository")
     write_installer_assets(staging)
     build_guide(staging / "desktop-guide")
-    (staging / "desktop-version.txt").write_text(args.version, encoding="utf-8")
+    (staging / "desktop-version.txt").write_text(source_version(), encoding="utf-8")
+    (staging / "installer-version.iss").write_text(f'#define AppVersion "{source_version()}"\n', encoding="utf-8")
     (staging / "build-runtime.json").write_text(json.dumps({
         "python": platform.python_version(), "architecture": platform.machine(),
         "pyinstaller": package_version("pyinstaller"), "update_protocol": 1,

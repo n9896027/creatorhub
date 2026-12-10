@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from app.version import version
+
 
 def resources() -> Path:
     return Path(getattr(sys, "_MEIPASS", ROOT))
@@ -38,11 +40,6 @@ def user_directory() -> Path:
         return Path(override).expanduser().resolve()
     from desktop.platform_support import default_home
     return default_home()
-
-
-def version() -> str:
-    path = resources() / "desktop-version.txt"
-    return path.read_text(encoding="utf-8").strip() if path.exists() else "source"
 
 
 def prepare_home(home: Path) -> None:

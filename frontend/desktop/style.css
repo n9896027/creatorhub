@@ -236,11 +236,27 @@ h1:focus { outline: none; }
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
-  margin: 0 6px 38px;
+  gap: 8px;
+  margin: 0 2px 38px;
   font-size: 18px;
   font-weight: 740;
   letter-spacing: -0.5px;
+  white-space: nowrap;
+}
+.brand-copy { min-width: 0; }
+.brand-title { display: flex; align-items: center; gap: 5px; }
+.brand .version-badge {
+  flex: 0 0 auto;
+  padding: 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--glass-well-bg);
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .brand small {
@@ -1620,7 +1636,10 @@ kbd, .key-button {
 @media (max-width: 950px) {
   .shell::before { width: 190px; }
   .sidebar { width: 190px; padding-left: 12px; padding-right: 12px; }
-  .brand { font-size: 17px; gap: 7px; }
+  .brand { font-size: 16px; gap: 6px; }
+  .brand-mark { width: 32px; height: 32px; }
+  .brand-title { gap: 4px; }
+  .brand .version-badge { padding: 3px 4px; font-size: 8px; }
   .brand small { font-size: 7px; }
   .workspace { margin-left: 190px; }
   .content { padding: 24px 26px 18px; }
