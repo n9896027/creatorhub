@@ -33,4 +33,9 @@ test("decision cards avoid global header styles and show full option copy", () =
   assert.doesNotMatch(bundle, /该事项没有结构化问题/);
   assert.doesNotMatch(agent, /\.xb-card>header/);
   assert.doesNotMatch(agent, /\.xb-draft footer/);
+  assert.match(bundle, /xb-ctx-wrap/);
+  assert.match(bundle, /createElement\("div",\{className:"agent-window-header"\}/);
+  assert.match(bundle, /createElement\("div",\{className:"agent-window-footer"\}/);
+  assert.doesNotMatch(bundle, /createElement\("header",\{className:"agent-window-header"\}/);
+  assert.doesNotMatch(bundle, /createElement\("footer",\{className:"agent-window-footer"\}/);
 });

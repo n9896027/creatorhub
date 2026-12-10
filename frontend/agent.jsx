@@ -26,13 +26,14 @@ const timeText = value => {
 };
 const contextText = value => {
   if (!value) return "";
-  if (typeof value === "string") return value;
   if (typeof value === "object") value = value.summary || value.description || value.note || "";
   return String(value)
     .split("\n")
     .map(line => line
       .replace(/^\s{0,3}#{1,6}\s+(.*\S)\s*#*\s*$/, "$1")
-      .replace(/\*\*(.+?)\*\*/g, "$1"))
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+      .replace(/\*\*(.+?)\*\*/g, "$1")
+      .replace(/`([^`\n]+)`/g, "$1"))
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -53,10 +54,10 @@ function DecisionContext({ value }) {
   const text = contextText(value);
   if (!text) return null;
   if (text.length <= 120) return <p className="xb-context">{text}</p>;
-  return <>
-    <details className="xb-ctx-details"><summary>查看完整验收/背景说明</summary><div className="xb-context">{text}</div></details>
+  return <div className="xb-ctx-wrap">
     <p className="xb-context xb-context-preview">{text}</p>
-  </>;
+    <details className="xb-ctx-details"><summary>查看完整验收/背景说明</summary><div className="xb-context">{text}</div></details>
+  </div>;
 }
 
 const errorText = detail => Array.isArray(detail)
@@ -407,7 +408,7 @@ export function AgentAssistant({ page }) {
       data-state={open ? "open" : closing ? "closing" : "closed"} inert={(!open && closing) || undefined}
       role="dialog" aria-modal="false" aria-labelledby="agent-title" aria-describedby="agent-description" ref={dialog}
       onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); minimize(); } }}>
-      <header className="agent-window-header">
+      <div className="agent-window-header">
         <span className="agent-avatar"><Icon name="automation" /></span>
         <div className="agent-window-heading"><h2 id="agent-title" tabIndex={-1} ref={title}>小布 · 全局总助</h2><p id="agent-description">看板看全局 · 决策点按钮 · 运维交小布</p></div>
         <span className={`xb-conn${connected ? " is-on" : " is-off"}`}>{connected ? "Orca 已直连" : "Orca 未就绪"}</span>
@@ -416,7 +417,7 @@ export function AgentAssistant({ page }) {
         <button type="button" className="ghost agent-icon-button agent-expand" aria-label={expanded ? "恢复浮窗大小" : "展开浮窗"} title={expanded ? "恢复浮窗大小" : "展开浮窗"}
           aria-pressed={expanded} onClick={() => setExpanded(value => !value)}><Icon name={expanded ? "overview" : "scan"} /></button>
         <button type="button" className="ghost agent-icon-button" aria-label="收起小布" title="收起（保留输入）" onClick={minimize}><Icon name="chevron" /></button>
-      </header>
+      </div>
       <div className="agent-tabs xb-tabs" role="tablist" aria-label="小布中枢">
         <button type="button" role="tab" aria-selected={view === "hub"} data-state={view === "hub" ? "active" : "inactive"} onClick={() => setView("hub")}><Icon name="overview" />决策中心</button>
         <button type="button" role="tab" aria-selected={view === "chat"} data-state={view === "chat" ? "active" : "inactive"} onClick={() => setView("chat")}><Icon name="automation" />与小布交流</button>
@@ -559,7 +560,7 @@ export function AgentAssistant({ page }) {
         </form>
         <p className="agent-keyboard-help">Enter 发送 · Shift+Enter 换行 · 结论会回到这里</p>
       </div>}
-      <footer className="agent-window-footer"><Icon name="shield" /><span>本机直连 · 拍板与运维均经小布</span><span>{activeChatId ? "当前话题" : "新话题"}</span></footer>
+      <div className="agent-window-footer"><Icon name="shield" /><span>本机直连 · 拍板与运维均经小布</span><span>{activeChatId ? "当前话题" : "新话题"}</span></div>
     </section>
     <button id="agent-launcher" type="button" ref={launcher} className="agent-launcher" aria-label={open ? "收起小布" : "打开小布"}
       aria-expanded={open} aria-haspopup="dialog" aria-controls="agent-dialog" onClick={() => open ? minimize() : (setPageContext(readPage()), setOpen(true))}>
