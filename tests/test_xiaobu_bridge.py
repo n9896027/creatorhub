@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from sqlmodel import select
@@ -9,6 +10,8 @@ from app.models import (
     CommentTask, ContentAsset, ContentVariant, DispatchJob, DouyinAccount,
     SignalItem, SignalPool, WpSystemFlag, WpXiaobuMessage,
 )
+
+DESKTOP_VERSION = (Path(__file__).resolve().parents[1] / "desktop-version.txt").read_text(encoding="utf-8").strip()
 
 FAKE_ORCA = r'''#!/usr/bin/env python3
 import json
@@ -318,7 +321,7 @@ def test_message_send_then_sync_reply_once(tmp_path, monkeypatch):
     send_call = next(row for row in calls(log) if row["args"][:2] == ["orchestration", "send"])
     assert send_call["args"][send_call["args"].index("--chat") + 1] == "new"
     assert send_call["args"][send_call["args"].index("--to") + 1] == "bot:小布"
-    assert "[WangpoHub v0.13.3 桌面直连 | 视图: dispatch | 赛区: cn | 平台: xhs]" in send_call["body"]
+    assert f"[WangpoHub v{DESKTOP_VERSION} 桌面直连 | 视图: dispatch | 赛区: cn | 平台: xhs]" in send_call["body"]
     assert "请检查今日双区排期" in send_call["body"]
     assert "orca orchestration reply --id" in send_call["body"]
 
