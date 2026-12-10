@@ -73,7 +73,7 @@ def test_platform_specific_rules_custom_cap_and_cold_start(tmp_path):
 
 def test_draft_uses_social_and_first_comment_uses_comment(tmp_path):
     init_db(str(tmp_path / "risk-draft.db"))
-    now = datetime.utcnow()
+    now = datetime(2026, 12, 10, 12, 0, 0)
     with get_session() as session:
         account = DouyinAccount(id=4, platform="twitter", region="cn", oauth_slot="default")
         session.add(account)

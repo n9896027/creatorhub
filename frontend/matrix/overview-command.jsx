@@ -300,10 +300,11 @@ export function MatrixOverviewCommand({ ctx }) {
   const invalidCount = shown.reduce((sum, key) => sum + num(health[key]?.invalid), 0);
   const riskSeats = seats.filter(item => item.state.kind === "risk" && shown.includes(item.acc.region));
   const riskRegions = [...new Set(riskSeats.map(item => item.acc.region))];
+  const riskLabel = riskSeats.some(item => item.state.text === "风控冷却") ? "风控冷却" : "风控待验";
   const blockers = [
     invalidCount > 0 && { key: "invalid", tone: "danger", label: `掉线 ${invalidCount}`, title: `${invalidCount} 个账号登录失效，点击去补登`, onClick: () => jumpAccountFilter("invalid") },
     num(alerts.proxy_issues) > 0 && { key: "proxy", tone: "danger", label: `代理异常 ${alerts.proxy_issues}`, title: "代理连接异常或指纹漂移，点击检查", onClick: () => jumpAccountFilter("proxy_issue") },
-    riskSeats.length > 0 && { key: "risk", tone: "warn", label: `${riskRegions.length === 1 ? `${riskRegions[0].toUpperCase()} ` : ""}风控冷却 ${riskSeats.length}`, title: riskSeats.map(item => `${item.acc.alias || item.acc.nickname || `#${item.acc.id}`}：${item.state.title}`).join("\n"), onClick: () => go("risk-control") },
+    riskSeats.length > 0 && { key: "risk", tone: "warn", label: `${riskRegions.length === 1 ? `${riskRegions[0].toUpperCase()} ` : ""}${riskLabel} ${riskSeats.length}`, title: riskSeats.map(item => `${item.acc.alias || item.acc.nickname || `#${item.acc.id}`}：${item.state.title}`).join("\n"), onClick: () => go("risk-control") },
     attention > 0 && { key: "dispatch", tone: "danger", label: `分发异常 ${attention}`, title: "失败、预算拦截、授权暂停或待核对的分发任务", onClick: () => go("dispatch") },
     num(alerts.failed_tasks) > 0 && { key: "failed", tone: "danger", label: `失败任务 ${alerts.failed_tasks}`, title: "任务队列中执行失败的任务", onClick: () => window.CreatorHubBridge?.openQueue?.("failed", ctx.globalMode) },
     num(l4Pending) > 0 && { key: "review", tone: "info", label: `待审互动 ${l4Pending}`, title: "互动草稿需人工批准后才会发送", onClick: () => go("ops-inbox") },
@@ -448,7 +449,7 @@ export function MatrixOverviewCommand({ ctx }) {
           )}
         </Card>
 
-        <Card area="timeline" title="双区分发排期流" more={`全部队列 (${dash(pending)})`} onMore={() => go("dispatch")}>
+        <Card area="timeline" title={region === "all" ? "双区分发排期流" : `${REGION_NAME[region]}分发排期流`} more={`全部队列 (${dash(pending)})`} onMore={() => go("dispatch")}>
           {!ready ? <p className="ov14-empty">{snapError ? "排期读取失败" : "正在读取分发排期…"}</p> : timeline.length ? (
             <div className="ov14-jobs">
               {timeline.map(job => {
