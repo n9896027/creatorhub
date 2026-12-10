@@ -137,7 +137,7 @@ body {
   background-repeat:no-repeat;
   min-height:100dvh;
 }
-header {
+body > header, .app-shell-header {
   background:color-mix(in srgb,var(--topbar-bg) 88%,transparent);
   backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate));
@@ -503,8 +503,8 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
   .engine[data-connection="error"] { display:inline-flex; }
   .brand-sub, .badge-lite { display:none; }
   .brand { gap:7px; }
-  header { padding:0 12px; }
-  header h1 { font-size:14px; }
+  body > header, .app-shell-header { padding:0 12px; }
+  body > header h1, .app-shell-header h1 { font-size:14px; }
   .brand-mark { width:29px; height:29px; border-radius:8px; }
   .header-actions { gap:5px; }
   .theme-switch button { min-width:30px; min-height:36px; padding:6px; }
@@ -556,7 +556,8 @@ html[data-transparency="reduced"] {
   --glass-well-bg:var(--surface-2);
   --glass-pill-bg:var(--surface);
 }
-html[data-transparency="reduced"] header,
+html[data-transparency="reduced"] body > header,
+html[data-transparency="reduced"] .app-shell-header,
 html[data-transparency="reduced"] .sidebar,
 html[data-transparency="reduced"] .tabbar,
 html[data-transparency="reduced"] .command-dialog,
@@ -614,7 +615,7 @@ html[data-transparency="reduced"] .rx-cv-hud-tip {
   -webkit-backdrop-filter:none !important;
 }
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
-  header, .sidebar, .tabbar, .command-dialog, .wb-menu, .wb-sheet, .wb-announcement {
+  body > header, .app-shell-header, .sidebar, .tabbar, .command-dialog, .wb-menu, .wb-sheet, .wb-announcement {
     background:var(--surface);
   }
 }

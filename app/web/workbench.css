@@ -1182,7 +1182,7 @@ input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color:var(--d
 
 /* Soft, neutral work surfaces. Depth belongs to floating UI, not every record. */
 .shell { background:transparent; }
-header { border-bottom:1px solid var(--glass-border); backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate)); -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate)); box-shadow:var(--sh-glass); }
+body > header, .app-shell-header { border-bottom:1px solid var(--glass-border); backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate)); -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-saturate)); box-shadow:var(--sh-glass); }
 button, input, textarea, select, .cs-trg, .dt-trg { border-radius:10px; }
 .navitem { border-radius:10px; }
 .theme-switch, .pswitch { border:1px solid var(--glass-border); background:var(--glass-well-bg); border-radius:12px; padding:3px; gap:2px; box-shadow:inset 0 1px 2px rgba(0,0,0,.04),0 1px 0 var(--glass-rim); }
@@ -1329,7 +1329,7 @@ button, input, textarea, select, .cs-trg, .dt-trg { border-radius:10px; }
   .wb-sheet { border-radius:20px 20px 0 0; top:12px; height:calc(100dvh - 12px); }
 }
 @media(prefers-reduced-transparency:reduce) {
-  header { background:var(--surface); backdrop-filter:none; }
+  body > header, .app-shell-header { background:var(--surface); backdrop-filter:none; }
   .wb-sheet-overlay, .pv-overlay, .command-dialog::backdrop { backdrop-filter:none; }
 }
 
