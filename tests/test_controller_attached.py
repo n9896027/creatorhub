@@ -1,3 +1,6 @@
+import io
+import json
+
 from desktop import controller as controller_module
 
 
@@ -38,7 +41,9 @@ def make_controller(tmp_path, status=200):
 
 def test_start_attaches_to_healthy_workbench_without_spawning(monkeypatch, tmp_path):
     instance, opener = make_controller(tmp_path)
+    native = []
     opened = []
+    instance.native_open = native.append
     monkeypatch.setattr(controller_module.webbrowser, "open", lambda url: opened.append(url))
     monkeypatch.setattr(controller_module, "terminate_owned", lambda process: (_ for _ in ()).throw(AssertionError("external process must not be terminated")))
 
@@ -48,7 +53,8 @@ def test_start_attaches_to_healthy_workbench_without_spawning(monkeypatch, tmp_p
     assert instance.url == TEST_URL
     assert instance.process is None
     assert instance.worker is None
-    assert opened == [TEST_URL]
+    assert native == [TEST_URL]
+    assert opened == []
     assert opener.requests == [(TEST_URL + "/health", 2)]
 
     exited = []
@@ -64,13 +70,16 @@ def test_start_attaches_to_healthy_workbench_without_spawning(monkeypatch, tmp_p
 def test_open_panel_attaches_even_when_auto_open_is_disabled(monkeypatch, tmp_path):
     instance, _ = make_controller(tmp_path)
     instance.preferences["open_on_ready"] = False
+    native = []
     opened = []
+    instance.native_open = native.append
     monkeypatch.setattr(controller_module.webbrowser, "open", lambda url: opened.append(url))
 
     instance.open_panel()
 
     assert instance.phase == "attached"
-    assert opened == [TEST_URL]
+    assert native == [TEST_URL]
+    assert opened == []
 
 
 def test_unhealthy_workbench_does_not_attach(tmp_path):
@@ -80,3 +89,70 @@ def test_unhealthy_workbench_does_not_attach(tmp_path):
     assert instance.attach_external() is None
     assert instance.phase == "stopped"
     assert instance.url is None
+
+
+def test_external_browser_opens_only_from_explicit_action(monkeypatch, tmp_path):
+    instance, _ = make_controller(tmp_path)
+    native = []
+    opened = []
+    instance.native_open = native.append
+    monkeypatch.setattr(controller_module.webbrowser, "open", lambda url: opened.append(url) or True)
+
+    instance.attach_external()
+    assert native == [TEST_URL]
+    assert opened == []
+
+    result = instance.action("open_external", {})
+
+    assert result == {"ok": True}
+    assert native == [TEST_URL]
+    assert opened == [TEST_URL]
+
+
+class FakeOwnedProcess:
+    def __init__(self):
+        self.returncode = None
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout):
+        self.returncode = 0
+        return self.returncode
+
+
+def test_embedded_ready_loads_native_window_without_opening_browser(monkeypatch, tmp_path):
+    instance, _ = make_controller(tmp_path)
+    process = FakeOwnedProcess()
+    session = {}
+    native = []
+    opened = []
+
+    def spawn(args, **kwargs):
+        session["id"] = args[args.index("--session") + 1]
+        runtime = tmp_path / "runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        (runtime / f"{session['id']}.json").write_text(json.dumps({"port": 49152}), encoding="utf-8")
+        return process
+
+    class ReadyOpener:
+        def open(self, url, timeout):
+            assert url == TEST_URL + "/_desktop/ready"
+            return io.BytesIO(json.dumps({"session": session["id"]}).encode("utf-8"))
+
+    def open_native(url):
+        native.append(url)
+        instance.cancel.set()
+
+    instance.native_open = open_native
+    monkeypatch.setattr(controller_module.subprocess, "Popen", spawn)
+    monkeypatch.setattr(controller_module.urllib.request, "build_opener", lambda *args: ReadyOpener())
+    monkeypatch.setattr(controller_module.webbrowser, "open", lambda url: opened.append(url))
+    monkeypatch.setattr(controller_module, "terminate_owned", lambda process: (_ for _ in ()).throw(AssertionError("clean shutdown must not terminate the process")))
+
+    instance.run()
+
+    assert native == [TEST_URL]
+    assert opened == []
+    assert instance.phase == "stopped"
+    assert instance.process is None

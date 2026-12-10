@@ -120,8 +120,8 @@ def run_desktop(home, *, autostart=False, install_browser=True):
     controller = Controller(home, install_browser=install_browser)
     server = ShellServer(controller)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    window = webview.create_window("WangpoHub", server.origin, width=1100, height=800,
-                                  min_size=(740, 580), background_color="#f4f5f8", text_select=True)
+    window = webview.create_window("WangpoHub", server.origin, width=1440, height=900,
+                                  min_size=(960, 640), background_color="#f4f5f8", text_select=True)
     tray = None
     allow_close = threading.Event()
     def finish():
@@ -136,15 +136,34 @@ def run_desktop(home, *, autostart=False, install_browser=True):
             return False
         controller.close_requested = True
         window.show()
+        window.load_url(server.origin)
         return False
     def restore():
         window.show()
         window.restore()
+    def open_native(url):
+        restore()
+        window.load_url(url)
+    def show_diagnostics():
+        restore()
+        window.load_url(server.origin)
+    def open_workbench():
+        try:
+            controller.open_panel()
+        except ValueError:
+            show_diagnostics()
+    def open_external():
+        try:
+            controller.open_external()
+        except ValueError:
+            show_diagnostics()
     def hide():
         nonlocal tray
         if not tray:
             tray = pystray.Icon("WangpoHub", brand_image(), "WangpoHub 王婆中枢", menu=pystray.Menu(
-                pystray.MenuItem("打开启动中心", restore, default=True),
+                pystray.MenuItem("打开工作台", open_workbench, default=True),
+                pystray.MenuItem("切回启动诊断中心", show_diagnostics),
+                pystray.MenuItem("在外部浏览器打开（备用）", open_external),
                 pystray.MenuItem("停止并退出", closing)))
             tray.run_detached()
         window.hide()
@@ -156,9 +175,17 @@ def run_desktop(home, *, autostart=False, install_browser=True):
         Path(path).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         return True
     controller.hide_window, controller.exit_window, controller.export_file = hide, finish, export
+    controller.native_open = open_native
+    initial_loaded = threading.Event()
+    def loaded():
+        if initial_loaded.is_set():
+            return
+        initial_loaded.set()
+        if autostart:
+            controller.start()
+        controller.updates.start_monitor()
     window.events.closing += closing
-    window.events.loaded += lambda: controller.start() if autostart else None
-    window.events.loaded += controller.updates.start_monitor
+    window.events.loaded += loaded
     try:
         webview.start(**webview_options(), private_mode=False,
                       storage_path=str(home / "runtime" / "shell-browser"))

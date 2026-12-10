@@ -3,6 +3,8 @@
 ## 状态与范围
 
 - 与 Windows 共用 Python 业务和 React 启动中心，使用系统 WKWebView。
+- v0.13.0 起主窗口为 1440×900，服务就绪或附着后直接在同一 WKWebView 内加载完整工作台；外部浏览器仅由用户显式选择备用入口时打开。托盘可切回启动诊断中心，附着外部服务时退出桌面壳不会停止该服务。
+- 构建在 `dist/.metadata_never_index` 写入空标记，阻止 Spotlight 索引构建副本；标记位于 `.app` 外，不影响代码签名。
 - 单独构建 `macos-arm64` 与 `macos-x86_64`，避免让每位用户下载两套原生依赖。
 - 用户数据：`~/Library/Application Support/CreatorHub/user-data`；不写入 `.app`。
 - `.github/workflows/macos-installer.yml` 与 Windows 一起响应 `v*` 版本标签，从同一提交构建同版本 ARM/Intel 包；也支持手动构建。当前只上传 Actions artifacts，不自动发布 Mac Release 资产。

@@ -54,6 +54,11 @@ def sign_bundle(bundle, identity):
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(bundle)], check=True)
 
 
+def prepare_output_directory(output):
+    output.mkdir(parents=True, exist_ok=True)
+    (output.parent / ".metadata_never_index").write_bytes(b"")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
@@ -74,7 +79,7 @@ def main():
     staging = ROOT / "build" / f"macos-{args.arch}"
     output = ROOT / "dist" / f"macos-{args.arch}"
     staging.mkdir(parents=True, exist_ok=True)
-    output.mkdir(parents=True, exist_ok=True)
+    prepare_output_directory(output)
     brand_image(1024).save(staging / "WangpoHub.icns")
     build_guide(staging / "desktop-guide")
     (staging / "desktop-version.txt").write_text(args.version, encoding="utf-8")

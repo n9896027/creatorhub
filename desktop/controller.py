@@ -58,6 +58,7 @@ class Controller:
         self.hide_window = None
         self.exit_window = None
         self.export_file = None
+        self.native_open = None
         self.exiting = False
         self.install_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None
         self.updates = UpdateChecker(version(), home / "runtime" / "updates", self.install_dir,
@@ -150,17 +151,33 @@ class Controller:
             self.event("已附着到现有工作台", "使用同一套账号数据，无需启动第二套服务。", "success")
             should_open = self.preferences["open_on_ready"] if open_window is None else open_window
         if should_open:
-            webbrowser.open(self.workbench_url)
+            self._open_workbench(self.workbench_url)
         return self.workbench_url
+
+    def _open_workbench(self, url):
+        if self.native_open:
+            self.native_open(url)
+        else:
+            webbrowser.open(url)
 
     def open_panel(self):
         with self.lock:
             url = self.url if self.phase in {"ready", "attached"} else None
         if url:
-            webbrowser.open(url)
+            self._open_workbench(url)
             return
         if not self.attach_external(open_window=True):
             raise ValueError("本地服务尚未就绪，请先启动或等待连接恢复。")
+
+    def open_external(self):
+        with self.lock:
+            url = self.url if self.phase in {"ready", "attached"} else None
+        if not url:
+            url = self.attach_external(open_window=False)
+        if not url:
+            raise ValueError("本地服务尚未就绪，请先启动或等待连接恢复。")
+        if not webbrowser.open(url):
+            raise ValueError("外部浏览器未能打开，请复制工作台地址后手动访问。")
 
     def start(self):
         with self.lock:
@@ -234,7 +251,7 @@ class Controller:
                         auto_open = not ready and self.preferences["open_on_ready"]
                     ready = True
                     if auto_open:
-                        webbrowser.open(url)
+                        self._open_workbench(url)
                 except (OSError, ValueError, KeyError):
                     failed_checks += 1
                     if ready and failed_checks == 3:
@@ -495,6 +512,8 @@ class Controller:
             self.close_requested = False
         elif name == "open_panel":
             self.open_panel()
+        elif name == "open_external":
+            self.open_external()
         elif name in {"open_data", "open_logs"}:
             open_folder(self.home if name == "open_data" else self.home / "logs")
         elif name == "open_install":
