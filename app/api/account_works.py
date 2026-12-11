@@ -519,7 +519,11 @@ async def sync_account_works(account_id: int, async_mode: bool = False):
                                      "(详情见服务端控制台日志)")
         now = datetime.utcnow()
         added = 0
+        risk_locked = 0
+        recent_days = int(getattr(app_runtime.cfg.engine, "work_health_recent_days", 14) or 14)
+        xhs_cutoff = now.timestamp() - recent_days * 86400
         with get_session() as s:
+            from app.risk import apply_xhs_work_status_guard
             for w in items:
                 existing = s.exec(select(AccountWork).where(
                     AccountWork.account_id == account_id,
@@ -536,6 +540,15 @@ async def sync_account_works(account_id: int, async_mode: bool = False):
                 s.add(work)
                 s.flush()
                 _record_work_metrics(s, work, now)
+                if platform == "xhs":
+                    st = str(work.status or "")
+                    ct = int(work.create_time or 0)
+                    is_hard_punish = any(
+                        k in st for k in ("AI托管", "AI工具托管", "未通过", "限流", "违规", "不可见")
+                    )
+                    if is_hard_punish or not ct or ct >= xhs_cutoff:
+                        if apply_xhs_work_status_guard(s, account_id, work, now=now):
+                            risk_locked += 1
             acc_row = s.get(DouyinAccount, account_id)
             if acc_row is not None:
                 all_works = s.exec(

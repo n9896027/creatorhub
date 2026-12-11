@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import json
 import time
-from typing import List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from ..douyin.extract import Aweme, MediaItem
@@ -317,3 +318,176 @@ def parse_self_user(u: dict) -> dict:
         "follower_count": fans,
         "aweme_count": notes,
     }
+
+
+# ── 创作者后台笔记审核与可见状态提取（实证基于 /api/galaxy/v2/creator/note/user/posted） ──
+XHS_ABNORMAL_STATUS_KEYWORDS: Tuple[str, ...] = (
+    "AI托管",
+    "AI工具托管",
+    "不可见",
+    "仅自己可见",
+    "未通过",
+    "限流",
+    "违规",
+    "删除",
+    "下架",
+    "不适宜",
+    "审核不",
+    "私密",
+)
+
+_CN_TZ = timezone(timedelta(hours=8))
+
+
+def _maybe_int(value) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_xhs_creator_time(value) -> int:
+    """解析小红书创作者后台时间（秒/毫秒时间戳，或 'YYYY-MM-DD HH:MM[:SS]' 东八区字符串）。"""
+    if value is None or isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float)):
+        ts = int(value)
+        return ts // 1000 if ts > 10_000_000_000 else max(0, ts)
+    s = str(value).strip()
+    if not s:
+        return 0
+    if s.isdigit():
+        ts = int(s)
+        return ts // 1000 if ts > 10_000_000_000 else max(0, ts)
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M"):
+        try:
+            dt = datetime.strptime(s, fmt).replace(tzinfo=_CN_TZ)
+            return int(dt.timestamp())
+        except ValueError:
+            continue
+    return 0
+
+
+def extract_xhs_note_status(item: dict) -> Tuple[str, dict]:
+    """从小红书创作者后台接口项或 DOM 兜底字段提取规范化审核/可见状态与脱敏状态摘要。
+
+    绝不保留任何 token / xsec_token / cookie / 手机号等敏感字段。
+    """
+    if not isinstance(item, dict):
+        return "", {"source": "unknown", "status": ""}
+    card = item.get("note_card") or item.get("noteCard") or item
+    if not isinstance(card, dict):
+        card = item
+
+    def _pick(*keys):
+        for obj in (card, item):
+            for k in keys:
+                if k in obj and obj.get(k) not in (None, ""):
+                    return obj.get(k)
+        return None
+
+    tab_status = _maybe_int(_pick("tab_status", "tabStatus"))
+    permission_code = _maybe_int(_pick("permission_code", "permissionCode"))
+    permission_msg = _text(_pick("permission_msg", "permissionMsg"))
+    punish_reason = _text(_pick("punish_reason", "punishReason", "reject_reason", "rejectReason", "audit_reason", "auditReason"))
+    modify_advice = _text(_pick("modify_advice", "modifyAdvice"))
+    process_id = _text(_pick("process_id", "processId"))
+    ref_tip = _maybe_int(_pick("ref_tip", "refTip"))
+    dom_status = _text(_pick("_dom_status", "dom_status", "domStatus"))
+    explicit_status = _text(_pick(
+        "status_desc", "statusDesc", "status_text", "statusText",
+        "audit_status_desc", "auditStatusDesc", "audit_status_text", "auditStatusText",
+        "punish_title", "punishTitle",
+    ))
+
+    has_creator_fields = any(
+        k in card or k in item
+        for k in (
+            "tab_status", "tabStatus", "permission_code", "permissionCode",
+            "permission_msg", "permissionMsg", "punish_reason", "punishReason",
+            "modify_advice", "modifyAdvice", "process_id", "processId",
+            "_dom_status", "dom_status",
+        )
+    )
+
+    combined = " ".join(
+        part for part in (punish_reason, modify_advice, permission_msg, explicit_status, dom_status) if part
+    )
+    combined_low = combined.lower()
+    is_ai_managed = (
+        "ai托管" in combined_low
+        or "ai工具托管" in combined_low
+        or "ai代替真人" in combined_low
+        or "利用ai工具托管" in combined_low
+    )
+
+    status = ""
+    if is_ai_managed:
+        if tab_status == 3 or "未通过" in combined or "不可见" in combined or "不可被他人查看" in combined:
+            status = "AI托管/未通过不可见"
+        else:
+            status = "AI托管"
+    elif tab_status == 3 or "未通过" in combined or "审核不通过" in combined:
+        if "限流" in combined:
+            status = "未通过/限流"
+        elif "违规" in combined:
+            status = "未通过/违规"
+        elif "不可见" in combined or "不可被他人查看" in combined:
+            status = "未通过/不可见"
+        else:
+            status = "未通过"
+    elif "限流" in combined:
+        status = "限流"
+    elif any(k in combined for k in ("违规", "下架", "删除", "不适宜")):
+        status = explicit_status or dom_status or "违规"
+    elif tab_status == 2 or "审核中" in combined:
+        status = "审核中"
+    elif permission_code == 1 or "仅自己可见" in combined or "私密" in combined:
+        status = permission_msg or "仅自己可见"
+    elif "不可见" in combined or "不可被他人查看" in combined:
+        status = "不可见"
+    elif explicit_status or dom_status:
+        status = explicit_status or dom_status
+    elif tab_status == 1 or (permission_code == 0 and has_creator_fields):
+        status = "正常"
+
+    summary: dict = {
+        "source": "creator" if has_creator_fields else "web",
+        "status": status,
+    }
+    if tab_status is not None:
+        summary["tab_status"] = tab_status
+    if permission_code is not None:
+        summary["permission_code"] = permission_code
+    if permission_msg:
+        summary["permission_msg"] = permission_msg[:120]
+    if process_id:
+        summary["process_id"] = process_id[:120]
+    if ref_tip is not None:
+        summary["ref_tip"] = ref_tip
+    if punish_reason:
+        summary["punish_reason"] = punish_reason[:300]
+    if modify_advice:
+        summary["modify_advice"] = modify_advice[:300]
+    if dom_status:
+        summary["dom_status"] = dom_status[:80]
+    if explicit_status:
+        summary["explicit_status"] = explicit_status[:120]
+    return status, summary
+
+
+def is_xhs_abnormal_status(status: str, raw_summary: Optional[dict] = None) -> bool:
+    """判定小红书笔记状态是否命中异常处置/受限状态。"""
+    st = str(status or "").strip()
+    if st and any(kw.lower() in st.lower() for kw in XHS_ABNORMAL_STATUS_KEYWORDS):
+        return True
+    if isinstance(raw_summary, dict):
+        if _maybe_int(raw_summary.get("tab_status")) == 3:
+            return True
+        if _text(raw_summary.get("punish_reason")):
+            return True
+        if _maybe_int(raw_summary.get("permission_code")) == 1:
+            return True
+    return False

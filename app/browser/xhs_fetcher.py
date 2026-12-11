@@ -935,10 +935,46 @@ _XHS_STATE_USER = """
 """
 
 
+_CREATOR_DOM_STATUS_JS = """() => {
+    const out = [];
+    const cards = Array.from(document.querySelectorAll('[class*="note-card"], [class*="note_card"], [class*="note-item"], .note'));
+    const statusHints = ['未通过', '审核中', '仅自己可见', '查看修改建议', '限流', 'AI托管', '不可见', '违规'];
+    for (const card of cards) {
+        const txt = (card.innerText || '').trim();
+        if (!txt || txt.length > 800) continue;
+        const lines = txt.split(/\\n+/).map(s => s.trim()).filter(Boolean);
+        const badges = statusHints.filter(h => txt.includes(h));
+        if (!badges.length) continue;
+        const title = lines.find(l => !statusHints.includes(l) && !/^\\d{4}-\\d{2}-\\d{2}/.test(l) && !/^\\d+(:\\d+)?$/.test(l) && l.length >= 2) || '';
+        if (title) out.push({ title, badges });
+    }
+    return out;
+}"""
+
+
+def _merge_creator_note(existing: Optional[dict], incoming: dict) -> dict:
+    """合并同一 note_id 的多 Tab/多页创作者后台响应，优先保留完整处置字段。"""
+    if not isinstance(existing, dict):
+        return dict(incoming)
+    merged = dict(existing)
+    for k, v in incoming.items():
+        if v not in (None, "", [], {}):
+            merged[k] = v
+        elif k not in merged:
+            merged[k] = v
+    if existing.get("tab_status") == 3 or incoming.get("tab_status") == 3:
+        merged["tab_status"] = 3
+    for keep_key in ("punish_reason", "modify_advice", "process_id", "permission_msg"):
+        if existing.get(keep_key) and not merged.get(keep_key):
+            merged[keep_key] = existing[keep_key]
+    return merged
+
+
 async def fetch_creator_published(mgr: BrowserManager, identity: Identity,
-                                  settle_ms: int = 2500, block_media: bool = True
+                                  settle_ms: int = 2500, block_media: bool = True,
+                                  max_scrolls: int = 4
                                   ) -> Tuple[List[dict], str]:
-    """打开创作平台「笔记管理」页,拦截它自己发的笔记列表接口,拿到已发布笔记。
+    """打开创作平台「笔记管理」页,拦截 v2/v1 笔记列表接口,拿到已发布/审核中/未通过笔记及完整状态。
     返回 (notes, error)。创作平台接口改版时,这里靠"含 note 列表"的启发式自适应。"""
     collected: Dict[str, dict] = {}
     api_seen: list = []
@@ -961,9 +997,11 @@ async def fetch_creator_published(mgr: BrowserManager, identity: Identity,
                 it = arr[0]
                 if any(k in it for k in ("noteId", "note_id", "id")):
                     for x in arr:
+                        if not isinstance(x, dict):
+                            continue
                         nid = str(x.get("noteId") or x.get("note_id") or x.get("id") or "")
                         if nid:
-                            collected[nid] = x
+                            collected[nid] = _merge_creator_note(collected.get(nid), x)
                     api_seen.append(f"{url.split('?')[0].split('xiaohongshu.com')[-1]} key={key} n={len(arr)}")
                     break
 
@@ -985,9 +1023,37 @@ async def fetch_creator_published(mgr: BrowserManager, identity: Identity,
                     break
                 await responses.wait(
                     10000, on_response, ready=lambda: bool(collected))
+                if "/new/note-manager" in page.url:
+                    # 滚动加载后续分页，避免仅抓取首屏 10 条
+                    if max_scrolls > 0:
+                        await _scroll_collection(mgr, page, collected, max_scrolls)
+                    # 额外切一次「未通过」标签，确保未通过处置详情必定被纳入
+                    try:
+                        await page.evaluate("window.scrollTo(0, 0)")
+                        rej_tab = page.locator("text=/^未通过/").first
+                        if await rej_tab.is_visible(timeout=1500):
+                            await rej_tab.click()
+                            await responses.wait(min(4000, max(1500, settle_ms)), on_response)
+                    except Exception:
+                        pass
+                    # 读取 DOM 状态角标作为接口缺字段时的兜底
+                    try:
+                        dom_badges = await page.evaluate(_CREATOR_DOM_STATUS_JS)
+                        if isinstance(dom_badges, list) and dom_badges:
+                            by_title = {
+                                str(entry.get("title") or "").strip(): entry.get("badges") or []
+                                for entry in dom_badges
+                                if isinstance(entry, dict) and entry.get("title")
+                            }
+                            for note in collected.values():
+                                title = str(note.get("display_title") or note.get("title") or "").strip()
+                                if title and title in by_title and not note.get("_dom_status"):
+                                    note["_dom_status"] = "/".join(by_title[title][:2])
+                    except Exception:
+                        pass
                 if collected:
                     break
-                await _scroll_collection(mgr, page, collected, 4)
+                await _scroll_collection(mgr, page, collected, max(1, max_scrolls))
                 if collected:
                     break
             final_url = page.url

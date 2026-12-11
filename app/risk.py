@@ -237,7 +237,7 @@ PLATFORM_RULES = {
     ("twitter", "cn"): {"steady_daily_cap": 3, "min_gap_hours": 2, "cold_daily_cap": 2},
     ("twitter", "en"): {"steady_daily_cap": 2, "min_gap_hours": 6, "cold_daily_cap": 1},
     ("wechat_mp", "any"): {"steady_daily_cap": 3, "min_gap_hours": 4, "cold_daily_cap": 1, "broadcast_daily_cap": 1},
-    ("xhs", "any"): {"steady_daily_cap": 2, "min_gap_hours": 6, "cold_daily_cap": 1},
+    ("xhs", "any"): {"steady_daily_cap": 2, "min_gap_hours": 6, "cold_daily_cap": 1, "cold_gap_hours": 12},
     ("douyin", "any"): {"steady_daily_cap": 2, "min_gap_hours": 3, "cold_daily_cap": 1},
     ("shipinhao", "any"): {"steady_daily_cap": 2, "min_gap_hours": 4, "cold_daily_cap": 1},
     ("tiktok", "any"): {"steady_daily_cap": 2, "min_gap_hours": 6, "cold_daily_cap": 1},
@@ -525,6 +525,7 @@ class RiskController:
                           p.publish_daily_cap)
             gap, hourly, daily = self._effective_limits(kind, configured)
             if account is not None:
+                platform_name = str(getattr(account, "platform", "") or "").strip().lower()
                 rule = self._platform_rule(account)
                 if not self._is_custom_mode():
                     gap = max(gap, int(rule["min_gap_hours"] * 3600))
@@ -539,6 +540,11 @@ class RiskController:
                     daily = cold_cap if daily <= 0 else min(daily, cold_cap)
                     cold_gap = int(rule.get("cold_gap_hours", rule["min_gap_hours"] * 2) * 3600)
                     gap = max(gap, cold_gap)
+                if platform_name == "xhs":
+                    # 小红书防 AI 托管硬护栏：成熟期 <=2/天、冷启动 <=1/天、发布间隔 >=6h(21600s)
+                    gap = max(gap, 21600)
+                    max_daily = 1 if self._cold_active(account, now or _utcnow()) else 2
+                    daily = max_daily if daily <= 0 else min(daily, max_daily)
             return gap, hourly, daily
         if kind == OperationKind.READ_HEAVY:
             return p.read_heavy_gap_seconds, 0, 0
@@ -685,7 +691,11 @@ class RiskController:
     ) -> RiskDecision:
         if not self.policy.enabled:
             return RiskDecision(True)
-        if kind == OperationKind.PUBLISH and str(publish_action or "publish").lower() == "draft":
+        is_draft_publish = (
+            kind == OperationKind.PUBLISH
+            and str(publish_action or "publish").lower() == "draft"
+        )
+        if is_draft_publish:
             kind = OperationKind.SOCIAL
         account_id = self._account_id(account_or_id)
         if not account_id:
@@ -700,6 +710,17 @@ class RiskController:
             account = self._load_account(session, account_or_id)
             if account is None:
                 return RiskDecision(False, "账号不存在", signal="account_missing")
+            if (
+                str(getattr(account, "platform", "") or "").strip().lower() == "xhs"
+                and kind in {OperationKind.COMMENT, OperationKind.SOCIAL, OperationKind.DM}
+                and not is_draft_publish
+                and not bool(getattr(self.policy, "xhs_allow_auto_interactions", False))
+            ):
+                return RiskDecision(
+                    False,
+                    "小红书账号默认禁止自动批量评论/互动/私信，请由真人手动操作以防触发 AI 托管风控",
+                    signal="xhs_auto_interaction_blocked",
+                )
             if account.status == "invalid" and kind != OperationKind.LOGIN:
                 if not allow_invalid_probe:
                     return RiskDecision(
@@ -760,6 +781,16 @@ class RiskController:
                     return RiskDecision(
                         False, "平台要求人工验证；请在账号浏览器中处理后人工解除暂停",
                         signal="manual_review_required")
+                if kind in self._WRITE_KINDS:
+                    paused_until = _naive_utc(getattr(account, "write_paused_until", None))
+                    if paused_until is not None and paused_until > now:
+                        pause_reason = str(getattr(account, "write_pause_reason", "") or "").strip()
+                        return RiskDecision(
+                            False,
+                            pause_reason or f"账号处于写保护暂停期，截止 {paused_until.isoformat(timespec='seconds')}",
+                            paused_until,
+                            "write_paused",
+                        )
                 if state.retry_not_before and state.retry_not_before > now \
                         and kind != OperationKind.LOGIN:
                     return RiskDecision(False, "网络异常后等待再尝试",
@@ -1139,3 +1170,69 @@ class RiskController:
                 self._network_locks[key] = sem
         async with sem:
             yield key
+
+
+def apply_xhs_work_status_guard(
+    session,
+    account_id: int,
+    work,
+    *,
+    now: datetime | None = None,
+    pause_hours: int = 72,
+) -> bool:
+    """小红书笔记命中异常处置状态时自动锁定人工复核并开启写暂停保护。
+
+    当同一异常状态已被记录至 ``work.status_alerted`` 时幂等跳过，返回 False。
+    """
+    import json as _json
+    from .platforms.xhs.extract import is_xhs_abnormal_status
+
+    if work is None:
+        return False
+    status_text = str(getattr(work, "status", "") or "").strip()
+    raw_summary = None
+    raw_json = str(getattr(work, "raw_json", "") or "").strip()
+    if raw_json:
+        try:
+            parsed = _json.loads(raw_json)
+            if isinstance(parsed, dict):
+                raw_summary = parsed
+        except Exception:
+            raw_summary = None
+
+    if not is_xhs_abnormal_status(status_text, raw_summary):
+        return False
+
+    effective_status = status_text or "未通过"
+    if str(getattr(work, "status_alerted", "") or "").strip() == effective_status:
+        return False
+
+    ts = now or _utcnow()
+    work.status_alerted = effective_status
+    title = str(getattr(work, "desc", "") or getattr(work, "item_id", "") or "未命名笔记").strip()[:40]
+    reason = (
+        f"小红书笔记「{title}」命中异常处置状态「{effective_status}」，"
+        "已自动暂停发帖并锁定人工复核，请先核查原因并申诉或改稿重审后再解除"
+    )[:240]
+
+    state = session.get(AccountRiskState, account_id)
+    if state is None:
+        state = AccountRiskState(account_id=account_id)
+    state.manual_review_required = True
+    state.manual_review_reason = reason
+    state.last_risk_at = ts
+    state.last_risk_reason = reason
+    state.updated_at = ts
+    session.add(state)
+
+    account = session.get(DouyinAccount, account_id)
+    if account is not None:
+        pause_until = ts + timedelta(hours=max(1, int(pause_hours)))
+        existing_until = _naive_utc(getattr(account, "write_paused_until", None))
+        if existing_until is None or existing_until < pause_until:
+            account.write_paused_until = pause_until
+        account.write_pause_reason = reason
+        session.add(account)
+
+    session.add(work)
+    return True

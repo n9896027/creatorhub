@@ -1,6 +1,7 @@
 """多平台本账号已发布作品列表浏览器抓取与直连同步。"""
 from __future__ import annotations
 
+import json
 import logging
 from typing import List, Optional, Set, Tuple
 
@@ -12,8 +13,9 @@ from app.browser.hub_common import _bili_cookie_str, _facebook_cookie_str, _firs
 from app.browser.ks_fetcher import fetch_ks_self_profile, fetch_ks_videos
 from app.browser.manager import BrowserManager
 from app.browser.rednote_fetcher import fetch_rednote_notes
-from app.browser.xhs_fetcher import fetch_xhs_notes
+from app.browser.xhs_fetcher import fetch_creator_published, fetch_xhs_notes
 from app.platforms.kuaishou import parse_self_user as parse_ks_self_user
+from app.platforms.xhs.extract import extract_xhs_note_status, parse_xhs_creator_time
 
 
 # ─────────── 原始作品项 → AccountWork 扁平 dict ───────────
@@ -40,29 +42,56 @@ def _norm_douyin_work(it: dict) -> Optional[dict]:
 
 
 def _norm_xhs_work(it: dict) -> Optional[dict]:
-    card = it.get("note_card") or it
-    nid = str(_first(it, "note_id", "id", default="")
-              or _first(card, "note_id", "id", default=""))
+    if not isinstance(it, dict):
+        return None
+    card = it.get("note_card") or it.get("noteCard") or it
+    if not isinstance(card, dict):
+        card = it
+    nid = str(_first(it, "note_id", "noteId", "id", default="")
+              or _first(card, "note_id", "noteId", "id", default=""))
     if not nid:
         return None
     cover = card.get("cover") or {}
-    cov = _first(cover, "url_default", "url_pre", "url", default="")
+    if not isinstance(cover, dict):
+        cover = {}
+    cov = _first(cover, "url_default", "urlDefault", "url_pre", "urlPre", "url", default="")
     if not cov and isinstance(cover.get("info_list"), list) and cover["info_list"]:
         cov = cover["info_list"][0].get("url", "")
-    inter = card.get("interact_info") or {}
+    if not cov:
+        imgs = card.get("images_list") or card.get("image_list") or []
+        if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+            cov = _first(imgs[0], "url", "url_default", "url_pre", default="")
+    inter = card.get("interact_info") or card.get("interactInfo") or {}
+    if not isinstance(inter, dict):
+        inter = {}
+    ct = (
+        parse_xhs_creator_time(card.get("time"))
+        or parse_xhs_creator_time(card.get("create_time"))
+        or parse_xhs_creator_time(card.get("createTime"))
+        or parse_xhs_creator_time(card.get("visible_time"))
+        or parse_xhs_creator_time(card.get("post_time"))
+    )
+    if not ct and len(nid) >= 8:
+        try:
+            cand = int(nid[:8], 16)
+            if 946684800 <= cand <= 4102444800:
+                ct = cand
+        except ValueError:
+            ct = 0
+    status, status_summary = extract_xhs_note_status(it)
     return {
         "item_id": nid,
-        "desc": _first(card, "display_title", "title", "desc", default=""),
+        "desc": str(_first(card, "display_title", "displayTitle", "title", "desc", default="") or "").strip(),
         "media_type": "video" if card.get("type") == "video" else "images",
-        "cover_url": cov,
-        "create_time": int(_num(card.get("time")) / 1000) if _num(card.get("time")) > 1e12
-                       else _num(card.get("time")),
-        "like_count": _num(inter.get("liked_count")),
-        "comment_count": _num(inter.get("comment_count")),
-        "collect_count": _num(inter.get("collected_count")),
-        "share_count": _num(inter.get("share_count")),
-        "play_count": 0,
-        "status": "",
+        "cover_url": cov or "",
+        "create_time": ct,
+        "like_count": _num(_first(inter, "liked_count", "likedCount", default=0) or _first(card, "likes", "liked_count", default=0)),
+        "comment_count": _num(_first(inter, "comment_count", "commentCount", default=0) or _first(card, "comments_count", "comment_count", default=0)),
+        "collect_count": _num(_first(inter, "collected_count", "collectedCount", default=0) or _first(card, "collected_count", "collect_count", default=0)),
+        "share_count": _num(_first(inter, "share_count", "shareCount", default=0) or _first(card, "shared_count", "share_count", default=0)),
+        "play_count": _num(_first(card, "view_count", "play_count", default=0) or _first(inter, "view_count", default=0)),
+        "status": status,
+        "raw_json": json.dumps(status_summary, ensure_ascii=False),
         # 抓评论/打开笔记要用;SSR 项在 item 顶层,拦截项也可能带
         "xsec_token": str(_first(it, "xsec_token", "xsecToken", default="")
                           or _first(card, "xsec_token", "xsecToken", default="")),
@@ -242,11 +271,7 @@ async def fetch_account_works(mgr: BrowserManager, identity, platform: str, uid:
     入参用 identity/platform/uid 原语(由调用方在 session 活跃时取出),避免 ORM 实例失效。"""
     uid = (uid or "").strip()
     open_url = ""
-    if platform == "xhs":
-        # 小红书:站内「我」入口拿真实主页链接(带 xsec_token);失败再退回 uid 直开
-        open_url, self_uid = await _self_profile_link(mgr, identity, "xhs")
-        uid = uid or self_uid
-    elif platform == "kuaishou" and (not uid or uid.isdigit()):
+    if platform == "kuaishou" and (not uid or uid.isdigit()):
         # 快手:header 抓链接不稳(实测 href='');/profile 只认真实 3x id(纯数字 userId 会 404)。
         # 改用可靠法 —— cookie 数字 userId 反查本人 3x id(与「刷新资料」同一套 fetch_ks_self_profile)
         try:
@@ -258,8 +283,8 @@ async def fetch_account_works(mgr: BrowserManager, identity, platform: str, uid:
                 uid = self3x
         except Exception as e:
             _log.warning("快手本人主页 ID 反查失败: %r", e)
-    # 视频号 / B站 / 海外小红书创作中心 / Instagram / Twitter / Facebook / YouTube: 可先按本账号 Cookie 读取自身资料与作品
-    if not uid and not open_url and platform not in ("shipinhao", "bilibili", "rednote", "instagram", "twitter", "facebook", "youtube"):
+    # 视频号 / B站 / 小红书 / 海外小红书创作中心 / Instagram / Twitter / Facebook / YouTube: 可优先读取创作者中心或本账号资料
+    if not uid and not open_url and platform not in ("xhs", "shipinhao", "bilibili", "rednote", "instagram", "twitter", "facebook", "youtube"):
         return [], "missing_uid:账号缺自身 uid,请先点账号「刷新资料」再同步作品"
 
     known: Set[str] = set()
@@ -522,11 +547,32 @@ async def fetch_account_works(mgr: BrowserManager, identity, platform: str, uid:
                     author_stats_out.update(astats)
             norm = _norm_tiktok_work
         elif platform == "xhs":
-            items, _author, err = await fetch_xhs_notes(mgr, identity, uid, known,
-                                                        xsec_token="",
-                                                        max_scrolls=max_scrolls,
-                                                        open_url=open_url,
-                                                        ssr_fallback=True)
+            # 优先走创作者后台「笔记管理」接口，获取完整审核/处置状态（未通过、AI托管、仅自己可见、审核中、浏览量）
+            creator_items, creator_err = await fetch_creator_published(
+                mgr,
+                identity,
+                block_media=block_media,
+                max_scrolls=min(6, max(2, max_scrolls // 2)),
+            )
+            if creator_items:
+                items, err = creator_items, ""
+            else:
+                open_url, self_uid = await _self_profile_link(mgr, identity, "xhs")
+                uid = uid or self_uid
+                if not uid and not open_url:
+                    return [], creator_err or "missing_uid:账号缺自身 uid,请先点账号「刷新资料」再同步作品"
+                items, _author, err = await fetch_xhs_notes(
+                    mgr,
+                    identity,
+                    uid,
+                    known,
+                    xsec_token="",
+                    max_scrolls=max_scrolls,
+                    open_url=open_url,
+                    ssr_fallback=True,
+                )
+                if not items and creator_err and not err:
+                    err = creator_err
             norm = _norm_xhs_work
         elif platform == "kuaishou":
             items, _author, err = await fetch_ks_videos(mgr, identity, uid, known,

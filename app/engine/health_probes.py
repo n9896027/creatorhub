@@ -1722,10 +1722,15 @@ class HealthProbeMixin:
                 log.warning("作品健康:账号 %s 评估失败 %s", aid, e)
 
     # 视为「异常/受限」的状态关键词(命中即告警)
-    _BAD_STATUS = ("违规", "删除", "下架", "不适宜", "限流", "私密", "仅自己", "审核不")
+    _BAD_STATUS = (
+        "AI托管", "AI工具托管", "不可见", "未通过",
+        "违规", "删除", "下架", "不适宜", "限流", "私密", "仅自己", "审核不",
+    )
 
     async def _eval_work_health(self, account_id, platform, items):
         """upsert 本账号作品 + 判定 0播/违规告警 + 写数据快照。"""
+        from app.risk import apply_xhs_work_status_guard
+
         now = datetime.utcnow()
         zero_hours = self.cfg.engine.work_health_zero_play_hours
         cutoff = time.time() - self.cfg.engine.work_health_recent_days * 86400
@@ -1754,16 +1759,26 @@ class HealthProbeMixin:
                 except Exception as metrics_exc:
                     log.debug("作品健康:写指标快照失败 %s", metrics_exc)
                 ct = rec.create_time or 0
-                if ct and ct < cutoff:
-                    s.add(rec); continue          # 太老,不体检
-                title = (rec.desc or rec.item_id or "")[:20]
                 st = rec.status or ""
-                if st and any(k in st for k in self._BAD_STATUS) and rec.status_alerted != st:
+                is_hard_xhs_punish = (
+                    platform == "xhs"
+                    and any(k in st for k in ("AI托管", "AI工具托管", "未通过", "限流", "违规", "不可见"))
+                )
+                if ct and ct < cutoff and not is_hard_xhs_punish:
+                    s.add(rec); continue          # 太老且非强处置,不体检
+                title = (rec.desc or rec.item_id or "")[:20]
+                if platform == "xhs":
+                    if apply_xhs_work_status_guard(s, account_id, rec, now=now):
+                        alerts.append((
+                            "⚠️ 小红书作品异常 · 已暂停发帖",
+                            f"{nick}:「{title}」当前状态「{rec.status_alerted or st}」，已锁定人工复核并暂停写操作，请先核查并申诉",
+                        ))
+                elif st and any(k in st for k in self._BAD_STATUS) and rec.status_alerted != st:
                     alerts.append(("⚠️ 视频号/作品状态异常" if platform == "shipinhao"
                                    else "⚠️ 作品状态异常",
                                    f"{nick}:「{title}」当前状态「{st}」"))
                     rec.status_alerted = st
-                if play_reliable and ct:
+                if play_reliable and ct and (not cutoff or ct >= cutoff):
                     age_h = (time.time() - ct) / 3600
                     if (age_h >= zero_hours and (rec.play_count or 0) == 0
                             and not rec.zero_play_alerted):
