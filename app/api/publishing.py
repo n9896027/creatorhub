@@ -16,6 +16,7 @@ from sqlalchemy import func
 from sqlmodel import select
 
 from app import runtime as app_runtime
+from app.content_gate import check_publish_payload_gates
 from app.db import get_session
 from app.models import DouyinAccount, PublishTask
 from app.platforms.bilibili import VIDEO_MANAGE_URL as BILI_MANAGE_URL
@@ -70,6 +71,7 @@ class PublishIn(BaseModel):
     media_paths: list[str] = []
     cover_path: str = ""                  # 可选自定义封面本地图片路径
     publish_action: str = "publish"       # publish(直接发布) | draft(暂存到平台草稿箱)
+    is_smoke_test: bool = False           # 显式压测标记：禁止正式发布
     save_as_draft: bool = False           # True=先存为 CreatorHub 本地草稿(不自动入队执行)
     visibility: str = "public"            # 抖音:public | friends | private
     allow_save: bool = True               # 抖音:是否允许他人保存
@@ -427,6 +429,29 @@ async def add_publish(body: PublishIn, request: Request = None):
             )
             if save_as_draft and not paths and not (body.title.strip() or body.desc.strip() or cover_path):
                 raise HTTPException(400, "暂存本地草稿请至少填写标题/正文，或上传媒体/封面文件")
+            # Hard content gates: a local draft is never queued, so it passes
+            # the publish-only gates and skips duplicate-media matching; a
+            # queued task (publish or platform draft) is checked in full.
+            gate_paths = [] if save_as_draft else paths
+            gate_violations = check_publish_payload_gates(
+                s,
+                account_id=acc.id,
+                platform=acc.platform,
+                media_type=body.media_type,
+                publish_action="draft" if save_as_draft else publish_action,
+                title=body.title,
+                body=body.desc,
+                media_paths=gate_paths,
+                is_smoke_test=bool(body.is_smoke_test),
+            )
+            if gate_violations:
+                first = gate_violations[0]
+                raise HTTPException(422, {
+                    "code": first.reason,
+                    "gate": "content_quality",
+                    "message": first.message,
+                    "reasons": [violation.reason for violation in gate_violations],
+                })
             pname = {"kuaishou": "快手", "douyin": "抖音",
                      "shipinhao": "视频号", "tiktok": "TikTok",
                      "bilibili": "哔哩哔哩", "rednote": "海外小红书", "instagram": "Instagram",

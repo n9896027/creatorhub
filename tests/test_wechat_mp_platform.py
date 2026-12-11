@@ -266,8 +266,11 @@ def test_publish_validation_and_draft_url(tmp_path):
 
 
 def test_publish_route_preserves_platform_publish_action(isolated_db, client, tmp_path):
-    image = tmp_path / "publish.png"
-    image.write_bytes(b"png-for-isolated-test")
+    images = []
+    for index in range(5):
+        image = tmp_path / f"publish-{index}.png"
+        image.write_bytes(b"png-for-isolated-test-%d" % index)
+        images.append(str(image))
     with get_session() as session:
         account = DouyinAccount(platform="wechat_mp", nickname="公开测试公众号", storage_state='{"cookies":[]}', creator_storage_state='{"cookies":[]}')
         session.add(account)
@@ -276,7 +279,7 @@ def test_publish_route_preserves_platform_publish_action(isolated_db, client, tm
         account_id = account.id
 
     response = client.post("/api/publish", json={
-        "account_id": account_id, "media_type": "images", "media_paths": [str(image)],
+        "account_id": account_id, "media_type": "images", "media_paths": images,
         "title": "公开测试标题", "desc": "公开测试正文", "publish_action": "publish",
     })
 

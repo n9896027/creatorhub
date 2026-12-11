@@ -84,6 +84,46 @@ def _utcnow() -> datetime:
     return datetime.utcnow()
 
 
+def _naive_utc(value: Any) -> Optional[datetime]:
+    """Return a naive UTC datetime for datetimes or ISO/SQLite timestamp strings.
+
+    Accepts offset-aware values (``Z`` / ``+00:00``), naive values (assumed UTC,
+    including the autopilot ``YYYY-MM-DD HH:MM:SS.ffffff`` write format) and
+    returns ``None`` for anything unparseable so callers can fail closed.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text = str(value).strip()
+        if not text:
+            return None
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        parsed = None
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            for fmt in (
+                "%Y-%m-%d %H:%M:%S.%f",
+                "%Y-%m-%dT%H:%M:%S.%f",
+                "%Y-%m-%d %H:%M:%S",
+                "%Y-%m-%dT%H:%M:%S",
+                "%Y-%m-%d",
+            ):
+                try:
+                    parsed = datetime.strptime(text, fmt)
+                    break
+                except ValueError:
+                    continue
+        if parsed is None:
+            return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
 def _kind_value(kind: OperationKind | str) -> str:
     return kind.value if isinstance(kind, OperationKind) else str(kind)
 
@@ -461,8 +501,11 @@ class RiskController:
         return PLATFORM_RULES.get((platform, region), PLATFORM_RULES.get((platform, "any"), {"steady_daily_cap": 0, "min_gap_hours": 0, "cold_daily_cap": 1}))
 
     def _cold_active(self, account: DouyinAccount, now: datetime) -> bool:
-        until = getattr(account, "cold_start_until", None)
-        return bool(until and now < until)
+        until = _naive_utc(getattr(account, "cold_start_until", None))
+        current = _naive_utc(now)
+        if until is None or current is None:
+            return False
+        return current < until
 
     def _limits(self, kind: OperationKind, account: DouyinAccount | None = None, *, now: datetime | None = None) -> tuple[int, int, int]:
         p = self.policy

@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlmodel import select
 
+from app.content_gate import check_variant_gates_for_account
 from app.db import get_session
 from app.models import ContentAsset, ContentMediaFile, ContentVariant, DispatchJob, DouyinAccount, PublishTask, WpApiSpendLedger, WpSystemFlag
 from app.services.growth_core import add_utm, utm_text
@@ -28,6 +29,7 @@ class DispatchTargetIn(BaseModel):
     account_id: int
     scheduled_at: str
     publish_action: str = "publish"
+    is_smoke_test: bool = False
     stagger_minutes: int = 0
     auto_utm: bool = False
 
@@ -156,10 +158,20 @@ def preflight(body: DispatchBatchIn):
             duplicate = _duplicate(session, target.account_id, asset.content_hash, target.scheduled_at) if asset else None
             if duplicate:
                 errors.append({"code": "DUPLICATE_DISPATCH", "existing_job_id": duplicate.id})
+            gate_violations = (
+                check_variant_gates_for_account(
+                    session, asset, variant, account,
+                    publish_action=target.publish_action,
+                    is_smoke_test=target.is_smoke_test,
+                )
+                if asset and variant and account else []
+            )
+            errors.extend(violation.as_error() for violation in gate_violations)
             results.append({
                 "variant_id": target.variant_id, "account_id": target.account_id,
                 "region_ok": region_ok, "language_ok": language_ok, "dlp_ok": dlp_ok,
-                "duplicate_ok": duplicate is None, "estimated_cost_usd": _cost(variant, account) if variant and account else 0.0,
+                "duplicate_ok": duplicate is None, "content_gate_ok": not gate_violations,
+                "estimated_cost_usd": _cost(variant, account) if variant and account else 0.0,
                 "errors": errors,
             })
     return {"ok": all(not item["errors"] for item in results), "results": results}
@@ -255,6 +267,20 @@ def batch(body: DispatchBatchIn):
                 raise HTTPException(422, {"code": "DLP_BLOCKED", "account_id": account.id})
             if target.publish_action not in {"publish", "draft"}:
                 raise HTTPException(422, "publish_action must be publish or draft")
+            gate_violations = check_variant_gates_for_account(
+                session, asset, variant, account,
+                publish_action=target.publish_action,
+                is_smoke_test=target.is_smoke_test,
+            )
+            if gate_violations:
+                rejected.append({
+                    "account_id": account.id, "variant_id": variant.id,
+                    "reason": gate_violations[0].reason,
+                    "reasons": [violation.reason for violation in gate_violations],
+                    "gate": "content_quality",
+                    "message": gate_violations[0].message,
+                })
+                continue
             scheduled = _parse(target.scheduled_at)
             if target.stagger_minutes > 0:
                 scheduled += timedelta(minutes=target.stagger_minutes * index)
